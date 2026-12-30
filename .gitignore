@@ -126,7 +126,10 @@ gmon.out
 callgrind.out.*
 massif.out.*
 vgcore.*
-core
+# Core dumps. These must stay anchored with a leading slash: a bare `core`
+# pattern matches any path component at any depth, which silently excluded
+# src/core/ and tests/core/ -- the whole safe-C substrate.
+/core
 core.[0-9]*
 .ccls-cache/
 .clangd/

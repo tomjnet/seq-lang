@@ -306,19 +306,44 @@ int main(int argc, char* argv[]) {
     if (pipe(ends) != 0) {
       return 2;
     }
+    int staged_report;
+
     report_read = fcntl(ends[0], F_DUPFD, 10);
-    dir = open(input_dir, O_RDONLY | O_DIRECTORY);
-    dir = fcntl(dir, F_DUPFD, 11);
-    if (dup2(ends[1], 20) < 0) {
+    /* Move the directory descriptor out of the low range, then close the one
+     * open() returned; keeping both leaks it. An unchecked open() here would
+     * leave dir at -1 and make the dup2 below fail silently, which shows up
+     * much later as a runtime that cannot find its inputs. */
+    const int raw_dir = open(input_dir, O_RDONLY | O_DIRECTORY);
+    if (raw_dir < 0 || report_read < 0) {
       return 2;
     }
-    close(3);
-    close(4);
+    dir = fcntl(raw_dir, F_DUPFD, 11);
+    close(raw_dir);
+    staged_report = fcntl(ends[1], F_DUPFD, 20);
+    if (dir < 0 || staged_report < 0) {
+      return 2;
+    }
+    /* pipe() hands out the lowest free descriptors, which are 3 and 4 because
+     * they were closed above, so ends[] usually *is* 3 and 4. Close them once,
+     * through ends[]: dup2 below would free those numbers anyway, so closing
+     * them by number as well would be a double close. */
     close(ends[0]);
     close(ends[1]);
-    dup2(20, 3);
-    close(20);
-    dup2(dir, 4);
+    /* GCC's analyzer reports 3 and 4 as "possibly invalid" here because they
+     * were closed above without checking. That is what dup2 is for: an
+     * unopened newfd is legal, and an open one is closed atomically. The
+     * return value is checked, which is the part that matters. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
+#endif
+    if (dup2(staged_report, 3) < 0 || dup2(dir, 4) < 0) {
+      return 2;
+    }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+    close(staged_report);
     close(dir);
     fcntl(report_read, F_SETFL, O_NONBLOCK);
   } else {

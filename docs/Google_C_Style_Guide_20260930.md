@@ -176,7 +176,7 @@ for (i = 0; i < n; ++i) { ... }
   concurrently.
 - Constants with static storage should be `static const` (or `constexpr` in C23).
 - Function-local `static` variables are allowed for caching but make the function
-  non-reentrant — document it.
+  non-reentrant - document it.
 
 ### 4.5 Thread-local Variables
 
@@ -228,7 +228,7 @@ typedef void (*SeqLogCallback)(void* user_data, const char* msg);
 - Use `<stdint.h>` fixed-width types (`int32_t`, `uint64_t`, …) when size matters, including
   on-disk/wire formats.
 - Use `size_t` for object sizes and array indexes; `ptrdiff_t` for pointer differences.
-- Do not use `short`, `long`, or `long long` for sizing — use fixed-width types.
+- Do not use `short`, `long`, or `long long` for sizing - use fixed-width types.
 - Avoid unsigned types merely to assert non-negativity; mixing signed and unsigned in
   arithmetic is a common bug source. Use unsigned for bit patterns and modular arithmetic.
 - Use `bool` from `<stdbool.h>` (or the C23 keyword) for booleans.
@@ -505,7 +505,7 @@ warrants a longer, more descriptive name.
   this guide adopts it for public functions. Pick one style for file-local functions and use
   it throughout the project.
 - Never begin names with an underscore followed by an uppercase letter or with a double
-  underscore — these are reserved for the implementation. Avoid the `_t` suffix for your own
+  underscore - these are reserved for the implementation. Avoid the `_t` suffix for your own
   types; POSIX reserves it.
 
 ---
@@ -772,7 +772,7 @@ around it, the discontinuity distracts readers from what matters.
 | Types              | `PascalCase` typedefs; never typedef pointers               |
 | Constants          | `kPascalCase`                                               |
 | Macros             | `PREFIX_ALL_CAPS`; prefer inline functions/enums            |
-| Errors             | Status enum / bool / NULL — consistent per module; check all |
+| Errors             | Status enum / bool / NULL - consistent per module; check all |
 | Memory             | Documented ownership; `create`/`destroy` pairs; NULL-safe destroy |
 | Cleanup            | `goto cleanup` allowed only for single-exit resource release |
 | Forbidden          | VLAs, `gets`/`strcpy`/`sprintf`/`atoi`, `setjmp`/`longjmp` for errors |

@@ -186,6 +186,21 @@ $RECYCLE.BIN/
 !.env.example
 
 # ---------------------------------------------------------------------------
+# Agent instructions
+# ---------------------------------------------------------------------------
+
+# Local working notes for AI agents. Not part of the published project.
+AGENTS.md
+
+# ---------------------------------------------------------------------------
+# Local reference material
+# ---------------------------------------------------------------------------
+
+# Style guides, security standards, and vulnerability data kept locally for
+# offline reference. Not authored here and not part of the published project.
+standards/
+
+# ---------------------------------------------------------------------------
 # Seq
 # ---------------------------------------------------------------------------
 

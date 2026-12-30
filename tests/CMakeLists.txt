@@ -29,6 +29,17 @@ foreach(example hello top3Company)
     PASS_REGULAR_EXPRESSION "name:    ${example}")
 endforeach()
 
+# --- Core substrate -----------------------------------------------------------
+# Checks the toolchain contract in src/core/compat.h. Most of what that header
+# provides can only fail at compile time, so the build of this target is as
+# much of the test as its exit status.
+
+add_executable(seq_compat_test core/compat_test.c)
+target_link_libraries(seq_compat_test PRIVATE seq_c_options)
+add_test(NAME core.compat COMMAND seq_compat_test)
+set_tests_properties(core.compat PROPERTIES
+  PASS_REGULAR_EXPRESSION "all checks passed")
+
 # --- Unit tests ---------------------------------------------------------------
 
 add_executable(seq_unit_tests

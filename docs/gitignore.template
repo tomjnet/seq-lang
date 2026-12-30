@@ -126,7 +126,10 @@ gmon.out
 callgrind.out.*
 massif.out.*
 vgcore.*
-core
+# Core dumps. Keep the leading slash: a bare `core` pattern matches any path
+# component at any depth, so it silently ignores a source directory named
+# `core/` anywhere in the tree.
+/core
 core.[0-9]*
 .ccls-cache/
 .clangd/

@@ -1,0 +1,127 @@
+# Static analysis for this project's C. See docs/memory-model.md for the rules
+# these checks are meant to back up, and docs/Google_C_Style_Guide_20260930.md
+# for the style ones.
+#
+# clang-tidy is not installed on the reference development machine; CI installs
+# it. It reads build/dev/compile_commands.json, which CMake exports, so it sees
+# the real dialect and include paths:
+#
+#   clang-tidy -p build/dev src/core/*.c
+#
+# Scope: the C under src/ and runtime/. The C++ that has not been ported yet is
+# excluded by HeaderFilterRegex and by only ever passing .c files on the
+# command line. Do not add C++ checks here.
+
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity,
+  -misc-no-recursion,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp
+
+# Why each of those is off:
+#
+#   bugprone-easily-swappable-parameters
+#       Fires on every (ptr, len) pair, which is the whole slice API.
+#   readability-identifier-length
+#       Rejects conventional short names such as `i`, `n`, `fd`, `lx`.
+#   readability-magic-numbers
+#       The lexer, the PNG encoder, and the font table are full of deliberate
+#       constants that are clearer in place than behind a name.
+#   readability-function-cognitive-complexity
+#       The sandbox setup and the hygiene scanner are long by necessity; they
+#       are reviewed, not refactored to satisfy a metric.
+#   misc-no-recursion
+#       The parser and the JSON reader are recursive descent, with explicit
+#       depth limits instead.
+#   cert-dcl37-c, cert-dcl51-cpp
+#       Flag the reserved-looking SEQ_ names and the __builtin_* wrappers in
+#       src/core/compat.h, which are intentional and documented there.
+
+# Only this project's headers. Keeps system and not-yet-ported headers quiet.
+HeaderFilterRegex: '(src|runtime|include/seq)/.*\.h$'
+
+FormatStyle: file
+
+CheckOptions:
+  # Naming, transcribed from the table in Google_C_Style_Guide section 11.
+  # Only the categories that table states unambiguously are set here. In
+  # particular LocalConstantCase is deliberately absent: clang-tidy applies it
+  # to every `const` local, so it would demand kResult for an ordinary
+  # `const int result`, while the guide's `k` + PascalCase rule is about
+  # compile-time constants.
+
+  # Public functions are prefix_module_verb; file-local ones may be either
+  # case, and this project picked snake_case, as runtime/src already uses.
+  - key: readability-identifier-naming.FunctionCase
+    value: lower_case
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case
+  - key: readability-identifier-naming.ParameterCase
+    value: lower_case
+  - key: readability-identifier-naming.MemberCase
+    value: lower_case
+
+  # Types: PascalCase with the project prefix, for example SeqBuffer.
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.UnionCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypedefCase
+    value: CamelCase
+  # The public runtime types are lower case on purpose, because the generated
+  # step signature int seq_step_1(seq_ctx *ctx) is a fixed contract. That
+  # exception is recorded in docs/runtime.md; without this regexp every
+  # inclusion of seq_runtime.h would report it.
+  - key: readability-identifier-naming.StructIgnoredRegexp
+    value: '^seq_[a-z0-9_]+$'
+  - key: readability-identifier-naming.TypedefIgnoredRegexp
+    value: '^seq_[a-z0-9_]+$'
+
+  # Constants and enum values: k + PascalCase, for example kMaxBufferSize.
+  - key: readability-identifier-naming.EnumConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumConstantPrefix
+    value: k
+  - key: readability-identifier-naming.GlobalConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.GlobalConstantPrefix
+    value: k
+  - key: readability-identifier-naming.StaticConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.StaticConstantPrefix
+    value: k
+
+  # Globals are discouraged; when one is unavoidable it carries g_.
+  - key: readability-identifier-naming.GlobalVariableCase
+    value: lower_case
+  - key: readability-identifier-naming.GlobalVariablePrefix
+    value: g_
+
+  - key: readability-identifier-naming.MacroDefinitionCase
+    value: UPPER_CASE
+  # The compat.h macros are already UPPER_CASE with the project prefix, but the
+  # builtin wrappers trip the reserved-identifier rule.
+  - key: readability-identifier-naming.MacroDefinitionIgnoredRegexp
+    value: '^(SEQ_|_SEQ).*$'
+
+  # The context plus what a function needs; beyond six an options struct reads
+  # better.
+  - key: readability-function-size.ParameterThreshold
+    value: '6'
+  # Matters for UTF-8 decoding, where a signed char silently becomes a
+  # negative index.
+  - key: bugprone-signed-char-misuse.CharTypdefsToIgnore
+    value: ''

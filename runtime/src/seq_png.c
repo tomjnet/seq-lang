@@ -186,7 +186,6 @@ int seq_png_write_indexed(FILE* out, int width, int height,
                           int color_count) {
   static const uint8_t kSignature[8] = {0x89, 'P',  'N',  'G',
                                         '\r', '\n', 0x1A, '\n'};
-  uint8_t header[13];
   uint8_t checksum[4];
   uint8_t* raw;
   size_t raw_size;
@@ -224,6 +223,10 @@ int seq_png_write_indexed(FILE* out, int width, int height,
   free(raw);
 
   if (!zlib.failed) {
+    /* IHDR: width, height, bit depth, color type, compression, filter,
+     * interlace. Declared here rather than at the top of the function so its
+     * scope matches its single use. */
+    uint8_t header[13];
     store_be32(header, (uint32_t)width);
     store_be32(header + 4, (uint32_t)height);
     header[8] = 8;  /* bit depth */

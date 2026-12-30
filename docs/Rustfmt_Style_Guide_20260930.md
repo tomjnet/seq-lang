@@ -101,7 +101,7 @@ components = ["rustfmt", "clippy"]
   4. Constants and statics
   5. Types, each followed by its `impl` blocks
   6. Free functions
-  7. `#[cfg(test)] mod tests` — always last
+  7. `#[cfg(test)] mod tests` - always last
 - Re-export deliberately. `pub use` defines the public API; do not make callers depend on the
   internal module tree.
 
@@ -593,10 +593,10 @@ do not use `/* */` block comments.
 - The first line is a single-sentence summary in the third person: "Returns the ...",
   "Parses a ...". It appears alone in indexes and search results.
 - Use these headings, in this order, when they apply:
-  - `# Errors` — the conditions under which a `Result`-returning function returns `Err`.
-  - `# Panics` — every condition under which the function can panic.
-  - `# Safety` — required for every `unsafe fn` and `unsafe trait`.
-  - `# Examples` — a compiling, tested example for anything non-obvious.
+  - `# Errors` - the conditions under which a `Result`-returning function returns `Err`.
+  - `# Panics` - every condition under which the function can panic.
+  - `# Safety` - required for every `unsafe fn` and `unsafe trait`.
+  - `# Examples` - a compiling, tested example for anything non-obvious.
 - Link to other items with intra-doc links: ``[`Workflow`]``, ``[`parse`]``.
 - Document what the item does and how to use it, not how it is implemented. Do not restate
   the signature in prose.

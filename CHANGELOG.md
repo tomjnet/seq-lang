@@ -2,7 +2,7 @@
 
 Versions follow [semantic versioning](https://semver.org/).
 
-## 0.1.0 — unreleased
+## 0.1.0 - unreleased
 
 First implementation of the plan in seq-lang. Linux x86_64.
 

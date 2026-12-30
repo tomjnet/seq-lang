@@ -41,7 +41,7 @@ To run the spike: install llama.cpp, run `seqc model pull` in a scaffolded proje
 | Unit-test framework for `seqc` | An in-house harness (`tests/unit/test_harness.hpp`), so the suite builds wherever `seqc` builds. |
 | PNG encoder and font | In-house, MIT like the rest: a fixed-Huffman deflate encoder with run-length matches, and a 5 by 7 bitmap font drawn for this project. |
 | Runtime header | `runtime/include/seq_runtime.h`, version 1. See [runtime.md](runtime.md). |
-| Google Test | The distribution package (`libgtest-dev`, 1.14.0 on Ubuntu 24.04), or any prefix named by `toolchain.gtest_root`. The version is recorded through the compiler version and prefix in the build manifest, not pinned by `seqc`. Verified with 1.14.0: generated tests link statically, run inside the sandbox, and their results are read correctly (`integration.system_gtest`). The static link prints a harmless `getaddrinfo` warning from Google Test's unused streaming listener. |
+| Google Test | The distribution package (`libgtest-dev`, 1.14.0 on Ubuntu 24.04), or any prefix named by `toolchain.gtest_root`. The version is recorded through the compiler version and prefix in the build manifest, not pinned by `seqc`. Verified with 1.14.0: generated tests link statically, run inside the sandbox, and their results are read correctly (`integration.system_gtest`). The static link prints a harmless `getaddrinfo` warning from Google Test's unused streaming listener. **Superseded by the C port gate below: Google Test is retired in M10.** |
 | `output/temp/Makefile` | Stays an unchanged copy of the template. The runtime paths are passed on the `make` command line; [runtime.md](runtime.md) shows how. |
 
 ### Phase 3 and 4 gates
@@ -69,6 +69,37 @@ To run the spike: install llama.cpp, run `seqc model pull` in a scaffolded proje
 | "Revenue" | The example asks for a per-company *sales total*, the sum of quantity times price over its transactions. That is transaction value, not accounting revenue. |
 | Pass rate and fallback | Open: needs a real model. |
 
+### C port gate
+
+Decided 2026-12-30, before any code was ported. The compiler moves from C++20 to
+C23; `runtime/` was already C. See [memory-model.md](memory-model.md) for the
+model these choices commit to and [standards.md](standards.md) for the documents
+they answer to.
+
+| Item | Decision |
+| --- | --- |
+| Why port at all | Two reasons. A C toolchain written in C++ carries two dialects and two style guides, and the "no dependencies beyond the C++ standard library" constraint recorded at the Phase 1 gate was something the code kept working around rather than satisfying. Separately, nothing in v0.1 makes *generated* C memory safe: it is accepted after a name scan and a `gcc -Wall` compile. |
+| Language | C23, required rather than preferred: `-std=c23` on Clang 18, `-std=c2x` on GCC 13.3, and a hard stop if neither is accepted. Revised during M1 after measuring the compilers: the planned C17 fallback was dropped because a C17 build loses `nullptr`, `bool`, one-argument `static_assert`, `typeof`, and all three standard attributes at once, and GCC additionally rejects a statement attribute after a case label. Emulating that is a second dialect to test, not a fallback. GCC 13 stays the floor, which is what the README already required. |
+| Features not used | `constexpr` objects, `#embed`, `auto` inference, `<stdckdint.h>`. Two of these were attributed to the wrong compiler when this gate was first written: `constexpr` objects work on GCC 13.3 but **not** Clang 18, and `ckd_add` exists on Clang but **not** GCC 13.3. Checked arithmetic therefore wraps `__builtin_*_overflow`, which every supported compiler has. The measured matrix is at the top of `src/core/compat.h` and is regression-tested by `tests/core/compat_test.c`. |
+| Runtime and generated code | Stay C17. `docs/runtime.md` is a published contract; raising its dialect needs a `SEQ_RUNTIME_VERSION` bump and a prompt change, which is not part of this port. |
+| Memory model | Arenas plus fat-pointer slices, not owner-annotated `malloc`. `malloc`, `calloc`, `realloc`, and `free` are forbidden outside `src/core/`. Rejected alternative: a literal port keeping one `malloc`/`free` pair per former `std::string` or `std::vector`, which would have replaced destructor-backed safety with 800-odd unchecked cleanup paths. |
+| Error handling | `seq_status` returned from every fallible function, marked `SEQ_MUST_USE`, propagated with `SEQ_TRY`. `assert` is for invariants only. No `setjmp`/`longjmp`, no sentinel returns, no `errno` across a module boundary. |
+| Concurrency | `seqc` stays single-threaded. The arena model depends on it; revisit this section first if that changes. |
+| Porting order | One module at a time, each ending green on the `dev` and `asan` presets. The `.cpp`/`.hpp` a module replaces are deleted in the same commit - no `legacy/` tree, and never both versions in the build at once. |
+| Sandbox port | `tests/security/` must pass unchanged before `src/support/process_linux.cpp` is deleted, and `tests/security/sandbox_test.cpp` is ported in the same module, so the denials are re-proven rather than assumed. |
+| Generated-code safety | Four layers: the prompt, a memory-safety policy check extending the existing hygiene scan, a hardened compile with warnings as repair triggers, and a sanitizer acceptance run. Only the last can catch a use-after-free; the first three are syntactic and evadable. |
+| Sanitizer acceptance run | Before the optimized binary is accepted, the same source is built with `-fsanitize=address,undefined -fno-sanitize-recover=all` and run in the sandbox against the project's inputs. A report fails the build and returns as a repair request. Setting `build.sanitize_acceptance`, default on. Cost: one extra compile and one extra sandboxed run per build. |
+| Relaxation this needs | ASan calls `fork`, so that one run uses the build-style process policy - subprocesses permitted - instead of the run policy. Network stays denied, and the ordinary run of the optimized binary is unaffected. Recorded in [security.md](security.md). |
+| No C++ anywhere | Decided, and stronger than "none in the shipping path": when the port is finished no `.cpp`, `.hpp`, `.cc`, or `.hh` file remains anywhere in the repository, CMake declares `LANGUAGES C` only, and nothing invokes `g++`. This governs tests, harnesses, and fixtures as well as the compiler. Where the shortest route to a feature is C++, the longer route is taken. |
+| Google Test for generated tests | **Decided: retired**, as a consequence of the rule above. Generated tests move to the project's own C harness in M10. This removes `g++`, `libgtest-dev`, `tests/fixtures/minigtest/`, the `integration.system_gtest` test, and the `-lgtest_main -lgtest -lpthread` link line, and it brings generated tests under the same memory-safety policy as generated code, which they escape today. It changes [runtime.md](runtime.md)'s generated-test contract and the test prompt, so it carries a `SEQ_RUNTIME_VERSION` bump. Cost accepted: Google Test's assertion macros, fixtures, and parameterized tests are replaced by a smaller in-house API, so the model has less to draw on when writing tests. |
+| One memory model for both sides | `seqc`'s own C and the C a model writes for a workflow obey the same rules ([memory-model.md](memory-model.md)). Only the enforcement differs: review plus the sanitizer presets for `seqc`, and the policy check plus the sanitizer acceptance run for generated code, since nobody reviews generated code. The model is not relaxed for generated code on the grounds that it is disposable. |
+| Style authority | `docs/Google_C_Style_Guide_20260930.md`, which is written for this project, has no upstream, and is therefore never overwritten from a reference copy. The Google C++ Style Guide supplies the principles behind it; the Rust guide and Blood supply the ownership vocabulary. See [standards.md](standards.md). |
+| Agent instructions | `AGENTS.md` at the repository root, listed in `.gitignore` at the maintainer's request. `docs/gitignore.template` is deliberately untouched: `seqc new` copies it byte for byte into user projects. |
+
+Every existing diagnostic code, exit status, cache key input, and sandbox denial
+is expected to survive the port unchanged, with the existing suites as the
+oracle. Items 7 and 8 under [Open](#open) are what this gate leaves unsettled.
+
 ## Differences from the plan
 
 - `seqc --settings` and `--set section.key=value` were added so that the settings chain has a flag level.
@@ -85,3 +116,5 @@ To run the spike: install llama.cpp, run `seqc model pull` in a scaffolded proje
 4. Decide the project naming question before publishing.
 5. Publish a release tarball (`cpack` writes it with a SHA-256 checksum).
 6. After v0.1: the reserved `model("<url>", "<server>")` form and the Rust backend.
+7. Whether the C port changes any observable behaviour. It should not; the existing suites are the oracle.
+8. Replacing Google Test with the in-house C harness costs the model its assertion macros, fixtures, and parameterized tests. Whether that measurably worsens generated tests is unknown until Phase 0 runs with a real model.

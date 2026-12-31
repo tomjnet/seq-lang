@@ -61,6 +61,12 @@ add_test(NAME support.sha256
 set_tests_properties(support.sha256 PROPERTIES
   PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
 
+add_executable(seq_support_test core/support_test.c)
+target_link_libraries(seq_support_test PRIVATE seq_core)
+add_test(NAME support.layer COMMAND seq_support_test)
+set_tests_properties(support.layer PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
 # --- Fuzz targets -------------------------------------------------------------
 # Each target is an LLVMFuzzerTestOneInput function asserting properties that
 # hold for every input. It is built two ways.
@@ -79,7 +85,7 @@ set_tests_properties(support.sha256 PROPERTIES
 # Both read the same entry point, so a crash file from the second replays
 # through the first.
 
-set(seq_fuzz_targets utf8 path)
+set(seq_fuzz_targets utf8 path json)
 
 foreach(fuzz_target ${seq_fuzz_targets})
   add_executable(seq_fuzzcheck_${fuzz_target}

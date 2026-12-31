@@ -218,6 +218,9 @@ add_library(seq_core STATIC
   src/core/result.c
   src/core/str.c
   src/core/vec.c
+  src/lexer/lexer.c
+  src/parser/parser.c
+  src/validation/validator.c
   src/support/config.c
   src/support/diagnostics.c
   src/support/json.c

@@ -4,7 +4,7 @@
 . "$SEQ_INTEGRATION/lib.sh"
 
 GOOD="$W/files/steps.c"
-TESTS="$W/files/tests.cc"
+TESTS="$W/files/tests.c"
 PLAN="$W/files/plan.json"
 
 # Writes a variant of the files plan: plan_variant NAME PYTHON-STATEMENTS

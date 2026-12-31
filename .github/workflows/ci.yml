@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   # Deterministic suites only: a scripted model and no network at test time.
-  # Most tests build generated tests against the bundled stand-in; one runs
-  # against the installed Google Test. Live-model evaluation is separate.
+  # Generated tests build against the project's own C harness, so there is no
+  # test framework to install. Live-model evaluation is separate.
   linux:
     name: Linux (${{ matrix.preset }})
     runs-on: ubuntu-24.04
@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build python3 curl libgtest-dev
+            build-essential cmake ninja-build python3 curl
 
       # The sandbox tests need Landlock and seccomp on the runner's kernel.
       # This step records what the runner offers, so a failure of the
@@ -69,7 +69,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build python3 curl libgtest-dev \
+            build-essential cmake ninja-build python3 curl jq \
             cppcheck valgrind clang-tidy clang-format
 
       - name: Report tool versions
@@ -92,21 +92,28 @@ jobs:
             exit 1
           fi
 
-      # cppcheck has its own preprocessor and defines neither __STDC_VERSION__
-      # at a C23 value nor __GNUC__, so both guards in src/core/compat.h fire
-      # without these -D flags.
+      # cppcheck has its own preprocessor and defines none of these itself.
+      # __STDC_VERSION__ and __GNUC__ are for the two guards in
+      # src/core/compat.h; the platform pair is for the Linux-only blocks in
+      # src/cli/build.c and src/support/process_linux.c, without which the
+      # Linux fields of Session are reported as unused; the two SEQ_TEST_*
+      # macros come from CMake in the real build. The generated include
+      # directory carries version.h.
       - name: cppcheck
         run: |
+          cmake --preset dev
           cppcheck --enable=warning,style,performance,portability \
             --std=c23 --language=c --error-exitcode=1 \
             --inline-suppr --suppress=missingIncludeSystem \
             -D__STDC_VERSION__=202311L -D__GNUC__=13 \
-            -I runtime/include -I src -I include \
-            runtime/src src/core
+            -D__linux__ -D__x86_64__ \
+            -DSEQ_TEST_HOME_DIR='"/tmp/home"' -DSEQ_PROBE_PATH='"/tmp/probe"' \
+            -I build/dev/generated -I runtime/include -I src -I include \
+            runtime/src src tests/security/sandbox_test.c tests/core \
+            tests/fuzz tests/runtime
 
       - name: clang-tidy
         run: |
-          cmake --preset dev
           cmake --build --preset dev --target seq_compat_test
           files=$(git ls-files 'src/**/*.c' 'src/**/*.h' 'runtime/src/*.c' \
                               'runtime/include/*.h' 'tests/core/*.c')
@@ -132,6 +139,81 @@ jobs:
           valgrind --leak-check=full --errors-for-leak-kinds=definite \
             --error-exitcode=1 \
             build/dev/bin/seqc --settings > /dev/null
+
+  # libFuzzer, which needs Clang and its sanitizer runtime. The property checks
+  # in the seq_fuzzcheck_* targets run in every preset over a fixed corpus; this
+  # job is the one that generates inputs. The budget is short on purpose: a
+  # fuzzer is not a gate, so this looks for a crash in the time available and
+  # does not claim coverage. Any input it does find belongs in the corpus in
+  # tests/fuzz/fuzz_driver.c, where it keeps being checked.
+  fuzz:
+    name: Fuzz (60 s per target)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3 curl \
+            clang-18 libclang-rt-18-dev
+          sudo update-alternatives --install /usr/bin/clang clang \
+            /usr/bin/clang-18 100
+
+      - name: Configure and build
+        run: |
+          cmake --preset fuzz
+          cmake --build --preset fuzz
+
+      # The corpus-driven checks first: they are deterministic, so a failure
+      # here is a real regression rather than a new input.
+      - name: Property checks over the fixed corpus
+        run: ctest --preset fuzz
+
+      - name: Generate inputs
+        run: |
+          mkdir -p "$RUNNER_TEMP/findings"
+          status=0
+          for target in build/fuzz/bin/seq_fuzz_*; do
+            name=$(basename "$target")
+            echo "::group::$name"
+            "$target" -max_total_time=60 -print_final_stats=1 \
+              -artifact_prefix="$RUNNER_TEMP/findings/$name-" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Upload any crashing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: ${{ runner.temp }}/findings
+          if-no-files-found: ignore
+
+  # The component inventory has to keep describing the tree. This needs no
+  # vulnerability data and takes a second, so it runs on every push; the scan
+  # itself reads about a gigabyte of snapshots and runs before a release. See
+  # docs/standards.md.
+  inventory:
+    name: Component inventory
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install jq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jq
+
+      - name: Lint the scanner
+        run: |
+          bash -n scripts/vuln-scan.sh
+          pipx run --spec shellcheck-py==0.11.0.1 shellcheck scripts/vuln-scan.sh
+
+      - name: Check that docs/sbom.cdx.json still describes the tree
+        run: scripts/vuln-scan.sh --inventory-only
 
   # The parts of seqc that are portable: scaffolding and validation.
   windows:

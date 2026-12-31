@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes how `seqc` 0.1 is built.
+This page describes how `seqc` 0.1 is built. It is C23 throughout; the port from C++20 is recorded in [legacy.md](legacy.md) and [decisions.md](decisions.md).
 
 ## Pipeline
 
@@ -20,7 +20,7 @@ flowchart TD
     cc -- "rejected or error:<br/>repair, at most 2" --> gen
 
     cc --> tgen["Test cases<br/>(1 inference)"]
-    tgen --> tcc["Policy check, g++ with Google Test"]
+    tgen --> tcc["Policy check, gcc with seq_test.h"]
     tcc -- "rejected or error:<br/>repair, at most 2" --> tgen
 
     tcc --> trun["Run tests, isolated,<br/>in their own staging"]
@@ -42,26 +42,26 @@ Nothing is inferred or compiled until the source and the inputs are valid. Nothi
 | `src/model/` | Model resolution and `seq.lock`, `seqc model pull`, the llama.cpp adapter, the scripted adapter used by tests. |
 | `src/planner/` | Prompts, response schemas, and validation of the plan. |
 | `src/backends/c/` | Composition of the C unit and the test file around model-written code; the hygiene checks. |
-| `src/toolchain/` | Locating GCC and g++, and running them in the build sandbox. |
+| `src/toolchain/` | Locating GCC and running it in the build sandbox. |
 | `src/cache/` | The cache key and the accepted-build manifest. |
 | `src/execution/` | Running generated code in the run sandbox, reading step records and test results, validating and publishing outputs. |
 | `src/cli/` | Command routing and the build pipeline. |
 | `src/support/` | JSON, SHA-256, settings, files, and the process runner with the sandbox. |
 | `runtime/` | The C library linked into every generated program. See [runtime.md](runtime.md). |
 
-Parsing never depends on a backend. A backend receives the validated workflow and the model-written text, and returns composed source and hygiene findings (`include/seq/backend.hpp`). A second backend, such as Rust, implements the same interface.
+Parsing never depends on a backend. A backend receives the validated workflow and the model-written text, and returns composed source and hygiene findings (`include/seq/backend.h`). A second backend, such as Rust, implements the same interface.
 
 ## Model integration
 
 The source names a model repository. That is not an inference endpoint, so `seqc` resolves it explicitly:
 
-1. **Resolution table.** `src/model/model.cpp` maps a declared repository to a GGUF artifact: repository, file, quantization, pinned revision, and SHA-256. The reference model maps to `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF`, file `qwen2.5-coder-1.5b-instruct-q4_k_m.gguf`. A model with no entry needs a complete user mapping (`model.gguf_repo`, `model.gguf_file`, `model.gguf_revision`, `model.gguf_sha256`). `seqc` never guesses a substitute.
+1. **Resolution table.** `src/model/model.c` maps a declared repository to a GGUF artifact: repository, file, quantization, pinned revision, and SHA-256. The reference model maps to `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF`, file `qwen2.5-coder-1.5b-instruct-q4_k_m.gguf`. A model with no entry needs a complete user mapping (`model.gguf_repo`, `model.gguf_file`, `model.gguf_revision`, `model.gguf_sha256`). `seqc` never guesses a substitute.
 2. **`seqc model pull`** downloads that one file with `curl` into `$XDG_CACHE_HOME/seqc/models/<sha256>/`, verifies the hash, and writes `seq.lock`. A file that does not match is deleted and nothing is locked. `--update` asks the hub for the newest revision and its recorded hash and rewrites the lock.
 3. **A build** reads `seq.lock`. With no lock, or with weights that are missing or do not match the lock, the build fails and names the command to run. A build never downloads.
 
 ### Adapters
 
-Everything the compiler asks of a model goes through `ModelAdapter` (`include/seq/model.hpp`): identity, start, token count, completion.
+Everything the compiler asks of a model goes through `SeqModelAdapter` (`include/seq/model.h`), a vtable of function pointers over an opaque `self`: name, identity, start, token count, completion, destroy.
 
 | `model.adapter` | Behavior |
 | --- | --- |
@@ -151,8 +151,7 @@ Files in staging that the plan did not declare stay in the run directory and are
 | `model.hub_url` | `https://huggingface.co` | Hub used by `seqc model pull`. |
 | `model.gguf_repo`, `gguf_file`, `gguf_revision`, `gguf_sha256`, `gguf_quantization` | | User mapping for a model outside the built-in table. |
 | `model.fake_script`, `model.fake_log` | | Script and call log of the fake adapter. |
-| `toolchain.cc`, `toolchain.cxx` | `gcc`, `g++` | Compilers. |
-| `toolchain.gtest_root` | | Google Test prefix when it is not installed system-wide. |
+| `toolchain.cc` | `gcc` | The compiler. `toolchain.cxx` and `toolchain.gtest_root` went away with Google Test in M10. |
 | `build.repair_attempts` | 2 | Repairs after the first generation. |
 | `build.compile_timeout_seconds` | 180 | Limit for one compiler invocation. |
 | `build.compile_memory_mb` | 4096 | Address-space limit for compiler processes. |
@@ -171,17 +170,22 @@ An environment variable is `SEQC_` followed by the setting in upper case with th
 
 ## Dependencies of seqc itself
 
-`seqc` links nothing beyond the C++ standard library. JSON, the TOML subset, SHA-256, and the HTTP client for the loopback inference server are written in this repository. At run time it starts `gcc`, `g++`, `llama-server`, and, for `seqc model pull` only, `curl`.
+`seqc` links nothing beyond the C standard library. JSON, the TOML subset, SHA-256, and the HTTP client for the loopback inference server are written in this repository. At run time it starts `gcc` and its assembler and linker, `llama-server`, and, for `seqc model pull` only, `curl`. [docs/sbom.cdx.json](sbom.cdx.json) is the machine-readable inventory and `scripts/vuln-scan.sh` scans it.
 
 ## Tests
 
-`ctest` runs suites that need no model, no network, and no installed Google Test.
+`ctest` runs 45 tests that need no model, no network, and no test framework to be installed. Generated tests are built against `runtime/include/seq_test.h`, which is part of this repository.
 
 | Suite | Covers |
 | --- | --- |
-| `unit` | Language rules and every diagnostic code, the planner, hygiene checks, scaffolding, inputs, model resolution, parsers. |
+| `cli.*`, `examples.*` | The command line, and that the shipped examples stay valid workflows. |
+| `core.*` | The safe-C substrate: arena, slices, strings, vectors, maps, path rules, file I/O, and the toolchain contract in `src/core/compat.h`. |
+| `support.*` | SHA-256, diagnostics, JSON, and the settings chain. |
+| `frontend.*` | The lexer, the parser, the validator, and every diagnostic code. |
+| `project.*`, `model.*`, `backend.*`, `execution.*` | Project paths and inputs, `seq.lock` and artifact resolution, plan validation and the hygiene and memory-safety policy, step records and publishing. |
 | `runtime.*` | The runtime library directly in C, and the chart PNG decoded by Python's zlib. |
+| `fuzz.*` | Properties that must hold for every input to the UTF-8 decoder, the path validator, the JSON parser, the front end, and the settings reader. Driven over a fixed corpus plus every one- and two-byte input, so they are checked on every build; the `fuzz` preset additionally links libFuzzer to generate inputs, which needs Clang and its sanitizer runtime. |
 | `security` | Real denied-access probes under the run and build sandboxes. See [security.md](security.md). |
-| `integration.*` | The whole pipeline through the `seqc` binary with scripted model responses, plus `seqc model pull` against a local hub and the llama.cpp adapter against a local stand-in server. |
+| `integration.*` | The whole pipeline through the `seqc` binary with scripted model responses, plus `seqc model pull` against a local hub, the llama.cpp adapter against a local stand-in server, and the generated-code safety gate with one planted defect per layer. |
 
-Generated tests in the integration suite are built against `tests/fixtures/minigtest`, a small stand-in with Google Test's API subset and output format, selected through `toolchain.gtest_root`, so the suite does not depend on an installed Google Test. One test, `integration.system_gtest`, builds and runs generated tests against the installed library and is skipped where it is absent. Evaluations with a real model are separate and are not part of `ctest`.
+Evaluations with a real model are separate and are not part of `ctest`.

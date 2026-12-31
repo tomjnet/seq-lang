@@ -7,7 +7,7 @@
 project files files
 PLAN="$W/files/plan.json"
 GOOD="$W/files/steps.c"
-TESTS="$W/files/tests.cc"
+TESTS="$W/files/tests.c"
 
 # --- A compile error is repaired on the second attempt. ----------------------
 script syntax --plan "$PLAN" --generate "$W/files/steps_syntax.c" "$GOOD" \
@@ -36,6 +36,32 @@ grep -q "PREVIOUS ATTEMPT" "$REQUEST" || fail "no previous source in the repair"
 grep -q "read numbers.txt and write their sum" "$REQUEST" ||
   fail "no workflow in the repair"
 expect_json "$REQUEST" 'd["kind"]' repair
+
+# --- A diagnostic that quotes an escape sequence does not reach the terminal. -
+# gcc echoes the offending source line verbatim, so a raw ESC byte in a model
+# response comes back out through the compiler. Printed as-is it can clear the
+# screen or rewrite the lines above, which is a cheap way to make a failed
+# build look like a successful one. The source is written into the work
+# directory rather than committed as a fixture: a raw control byte in a tracked
+# file is a nuisance to every tool that touches it. Note that $W is the fixture
+# directory itself, so nothing may be written there.
+reset_model_calls
+ESCAPING="$SEQ_WORK/steps_terminal_escape.c"
+printf 'int seq_step_1(seq_ctx *ctx) {\n  (void)ctx;\n  return 0;\n}\n\nint seq_step_2(seq_ctx *ctx) {\n  (void)ctx;\n  broken = "\033[2Jcleared";\n  return 0;\n}\n' \
+  >"$ESCAPING"
+script terminal-escape --plan "$PLAN" --generate "$ESCAPING" "$GOOD" \
+  --test "$TESTS"
+seqc --rebuild src/main.seq
+expect_status 0
+expect_out "[compile]  failed"
+expect_out "<1b>[2Jcleared"
+if grep -q "$(printf '\033')" "$OUT"; then
+  fail "a raw escape byte from a compiler diagnostic reached the console"
+fi
+# The log keeps the bytes as the compiler produced them: it is evidence, and
+# nothing prints it unescaped.
+grep -q "$(printf '\033')" "$(latest_run)attempts/generate-1/gcc.log" ||
+  fail "the compiler log did not keep the original bytes"
 
 # --- A link error is repaired too. --------------------------------------------
 reset_model_calls

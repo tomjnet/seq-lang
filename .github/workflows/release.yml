@@ -97,7 +97,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build python3 curl libgtest-dev
+            build-essential cmake ninja-build python3 curl
 
       # The package's runtime library is linked into generated programs with
       # the user's C library, so install.sh only offers the package to hosts

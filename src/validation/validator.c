@@ -476,8 +476,15 @@ SeqStatus seq_check_source_file(SeqArena *arena, SeqDir dir, SeqStr relative,
   const SeqStatus read =
       seq_io_read_file(arena, dir, relative, 64u * 1024u * 1024u, &raw);
   if (read != kSeqOk) {
+    /* "file not found" and "cannot read" are different problems to the person
+     * fixing them, so the two are not collapsed. The M4 port did collapse
+     * them, which only showed up in M9 when the C path reached
+     * tests/integration/check.sh. */
     SeqStr message = SEQ_STR_EMPTY;
-    SEQ_TRY(message3(arena, "cannot read ", relative, "", &message));
+    SEQ_TRY(message3(arena,
+                     read == kSeqErrNotFound ? "file not found: "
+                                             : "cannot read ",
+                     relative, "", &message));
     SEQ_TRY(seq_diagnostics_error(d, SEQ_STR_LIT("E0110"),
                                   SEQ_SOURCE_LOCATION_START, message,
                                   SEQ_STR_EMPTY));

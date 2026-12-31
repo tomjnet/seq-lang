@@ -13,6 +13,9 @@
 #ifndef SEQ_CORE_STR_H_
 #define SEQ_CORE_STR_H_
 
+#include <stdarg.h>
+#include <stdio.h>
+
 #include "core/arena.h"
 #include "core/compat.h"
 #include "core/result.h"
@@ -48,6 +51,25 @@ SeqUtf8Decoded seq_utf8_decode(SeqStr s, size_t offset);
 /* True if every byte is printable ASCII or ASCII whitespace. Used where
  * control characters would corrupt a manifest or a terminal. */
 bool seq_str_is_printable_ascii(SeqStr s);
+
+/* Writes `text` to `stream` with every byte a terminal would act on, rather
+ * than show, written as <XX> instead.
+ *
+ * Newline and tab survive, because the callers print multi-line compiler
+ * output. Everything else below 0x20, and 0x7F, does not. Bytes at 0x80 and
+ * above are passed through: they are UTF-8 to a terminal that speaks it, and
+ * harmless to one that does not.
+ *
+ * This exists because compiler diagnostics quote model-written source and
+ * generated test names come out of a generated program, so text that nothing
+ * trusts reaches the user's terminal on the way out of a failed build. An
+ * escape sequence there can rewrite the lines above it, which is a cheap way
+ * to make a rejected build look like an accepted one. Paths do not need this:
+ * seq_path_check_relative already rejects a control character outright.
+ *
+ * Writing rather than returning a string keeps it allocation-free, so it is
+ * usable on a failure path that may be out of arena. */
+void seq_str_write_display(FILE *stream, SeqStr text);
 
 /* --- Copying into an arena ------------------------------------------------ */
 
@@ -110,6 +132,14 @@ SEQ_NODISCARD SeqStatus seq_strbuf_append_i64(SEQ_MUT SeqStrBuf *buf,
 SEQ_NODISCARD SeqStatus seq_strbuf_appendf(SEQ_MUT SeqStrBuf *buf,
                                            const char *format, ...)
     SEQ_PRINTF_LIKE(2, 3);
+
+/* The va_list form, for a module that wraps appendf behind its own variadic
+ * function. Added in M6 for the project module's error formatter; a wrapper
+ * cannot forward `...` any other way. The caller owns `args` and must va_end
+ * it; this consumes it once. */
+SEQ_NODISCARD SeqStatus seq_strbuf_vappendf(SEQ_MUT SeqStrBuf *buf,
+                                            const char *format, va_list args)
+    SEQ_PRINTF_LIKE(2, 0);
 
 /* Appends a NUL and returns a pointer to the start. The NUL is not counted in
  * len, so appending afterwards still works. */

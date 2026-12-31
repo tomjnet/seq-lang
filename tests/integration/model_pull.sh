@@ -84,8 +84,8 @@ expect_json seq.lock 'd["revision"]' rev-one
 expect_json seq.lock 'd["file"]' "$FILE"
 expect_json seq.lock 'd["quantization"]' q4
 expect_json seq.lock 'd["sha256"]' "$SHA"
-expect_json seq.lock 'd["grammar_version"]' 1
-expect_json seq.lock 'd["prompt_version"]' 1
+expect_json seq.lock 'd["grammar_version"]' "$SEQ_GRAMMAR_VERSION"
+expect_json seq.lock 'd["prompt_version"]' "$SEQ_PROMPT_VERSION"
 
 # --- A second pull verifies the cache and downloads nothing. ------------------
 unset SEQC_MODEL_GGUF_REPO SEQC_MODEL_GGUF_FILE SEQC_MODEL_GGUF_REVISION
@@ -140,7 +140,7 @@ expect_err "download failed"
 
 # --- A compile never downloads. -----------------------------------------------
 script hello --plan "$W/hello/plan.json" --generate "$W/hello/steps.c" \
-  --test "$W/hello/tests.cc"
+  --test "$W/hello/tests.c"
 seqc src/main.seq # adapter: llama-server (the default)
 expect_status 4
 expect_err "model weights are not downloaded"

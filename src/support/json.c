@@ -1,5 +1,6 @@
 #include "support/json.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -401,6 +402,13 @@ SEQ_NODISCARD static SeqStatus parse_number(Parser *p, SeqJson **out) {
   if (end == text) {
     return fail(p, "invalid number");
   }
+  /* JSON has no spelling for an infinity, so a magnitude that overflows to one
+   * could be read and never written back: the writer would emit "inf" and this
+   * parser would reject it, which is a manifest that cannot be re-read. Found
+   * in M12 by fuzz_json's round-trip property, on the input "1e400". */
+  if (!isfinite(value)) {
+    return fail(p, "number out of range");
+  }
   return seq_json_new_double(p->arena, value, out);
 }
 
@@ -634,7 +642,24 @@ SEQ_NODISCARD static SeqStatus dump_to(SeqStrBuf *buf, const SeqJson *value,
       /* %.17g round-trips a double exactly. Shorter formats lose bits, which
        * would make a re-serialized manifest differ from the original and
        * invalidate the build cache. */
-      return seq_strbuf_appendf(buf, "%.17g", value->number);
+      {
+        const size_t before = buf->len;
+        SEQ_TRY(seq_strbuf_appendf(buf, "%.17g", value->number));
+        /* %g drops the decimal point from an integral value, so 0.0 would come
+         * out as "0" and read back as an integer. The manifest records
+         * temperature as a double and the cache key is the serialized text, so
+         * the point is restored. Found in M9, when the C path first wrote a
+         * build manifest that tests/integration/hello.sh reads. */
+        bool fractional = false;
+        for (size_t i = before; i < buf->len && !fractional; ++i) {
+          const unsigned char c = buf->ptr[i];
+          fractional = c == '.' || c == 'e' || c == 'E' || c == 'n' || c == 'i';
+        }
+        if (!fractional) {
+          SEQ_TRY(seq_strbuf_append(buf, SEQ_STR_LIT(".0")));
+        }
+        return kSeqOk;
+      }
     case kSeqJsonString:
       return seq_json_append_quoted(buf, value->string);
     case kSeqJsonArray: {

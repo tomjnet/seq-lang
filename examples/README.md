@@ -1,6 +1,6 @@
 # Examples
 
-Each directory is a Seq project. Building one needs the prerequisites that `seqc doctor` checks: GCC, g++, Google Test, llama.cpp, and the pulled model.
+Each directory is a Seq project. Building one needs the prerequisites that `seqc doctor` checks: GCC with the static C library, llama.cpp's `llama-server`, and the pulled model.
 
 ```sh
 cd examples/hello
@@ -8,7 +8,7 @@ seqc model pull
 seqc src/main.seq
 ```
 
-**These examples have not been built with a real model yet.** Their pass rates are unknown; see [../docs/decisions.md](../docs/decisions.md). The test suite builds equivalent workflows with scripted model responses (`tests/fixtures/workflows/`).
+**Both examples were built ten times each with the reference model on 2026-12-31, and neither produced a correct result.** `hello` planned, compiled, and ran 10 of 10 times but printed `print Hello from Seq` every time, and also declared `stdout` as a file output, which fails publication with exit 6. `top3Company` produced a valid plan 10 of 10 times and compiling C 0 of 10: the model writes one of the three step functions and stops. Full measurements in [../docs/decisions.md](../docs/decisions.md#model-feasibility-phase-0-run-and-failed). The test suite builds equivalent workflows with scripted model responses (`tests/fixtures/workflows/`), which is why it is green while these are not.
 
 ## hello
 

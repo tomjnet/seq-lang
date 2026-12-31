@@ -4,7 +4,7 @@
 
 project files files
 PLAN="$W/files/plan.json"
-TESTS="$W/files/tests.cc"
+TESTS="$W/files/tests.c"
 script files --plan "$PLAN" --generate "$W/files/steps.c" --test "$TESTS"
 
 # --- Declared outputs are published and listed, final ones marked. -----------
@@ -130,7 +130,7 @@ expect_content output/total.txt 15
 # --- A chart workflow publishes a valid PNG as its final artifact. -----------
 project top3Company chart
 script chart --plan "$W/chart/plan.json" --generate "$W/chart/steps.c" \
-  --test "$W/chart/tests.cc"
+  --test "$W/chart/tests.c"
 seqc src/main.seq
 expect_status 0
 expect_out "ACME 385.00"

@@ -1,7 +1,11 @@
 #!/bin/bash
-# Every accepted build has a compiled Google Test file. A test file that does
-# not compile is repaired; one that cannot be repaired fails the build.
-# Failing cases are reported and recorded, and do not block execution.
+# Every accepted build has a compiled test file. A test file that does not
+# compile is repaired; one that cannot be repaired fails the build. Failing
+# cases are reported and recorded, and do not block execution.
+#
+# The harness is the project's own, in runtime/include/seq_test.h; Google Test
+# was retired in M10. Its console output format is reproduced byte for byte in
+# the parts the supervisor parses, which is what these assertions check.
 . "$SEQ_INTEGRATION/lib.sh"
 
 project files files
@@ -10,7 +14,7 @@ GOOD="$W/files/steps.c"
 
 # --- A test file with a compile error is repaired. ----------------------------
 script broken --plan "$PLAN" --generate "$GOOD" \
-  --test "$W/files/tests_broken.cc" "$W/files/tests.cc"
+  --test "$W/files/tests_broken.c" "$W/files/tests.c"
 seqc src/main.seq
 expect_status 0
 expect_out "[test]     generating tests, attempt 1 of 3"
@@ -34,18 +38,19 @@ grep -q "seq_output_open" "$FIRST" || fail "no step source"
 
 # The test file has the compiler-owned prelude and the model's cases, and the
 # test binary is linked with the program compiled as SEQ_NO_MAIN.
-T=output/temp/test/files_test.cc
-grep -q '#include <gtest/gtest.h>' $T || fail "no gtest include"
+T=output/temp/test/files_test.c
+grep -q '#include "seq_test.h"' $T || fail "no seq_test.h include"
 grep -q 'int seq_step_2(seq_ctx \*ctx);' $T || fail "no step declarations"
-grep -q 'TEST(Files, TotalIsFifteen)' $T || fail "no model-written cases"
+grep -q 'SEQ_TEST(Files, TotalIsFifteen)' $T ||
+  fail "no model-written cases"
 expect_file output/temp/test/files_test.bin
-grep -q -- "-lgtest_main -lgtest" "${RUN}attempts/test-2/g++.log" ||
-  fail "the test binary was not linked against Google Test"
+grep -q -- "-lseqrt" "${RUN}attempts/test-2/test-link.log" ||
+  fail "the test binary was not linked against the runtime"
 expect_file "${RUN}attempts/test-2/files.o"
-# Google Test is never linked into the workflow executable.
-if grep -q gtest "${RUN}attempts/generate-1/link.log"; then
-  fail "the workflow executable was linked against Google Test"
-fi
+# The test harness is never linked into the workflow executable: the driver
+# comes from seqrt, and the workflow binary has its own main().
+grep -q -- "-static" "${RUN}attempts/generate-1/link.log" ||
+  fail "the workflow executable was not linked statically"
 
 # The tests ran in their own staging directory: their files never reach
 # output/, which holds only what the real run published.
@@ -53,20 +58,22 @@ expect_file "${RUN}test-staging/total.txt"
 expect_file "${RUN}logs/test-stdout.log"
 expect_content output/total.txt 15
 
-# --- Death tests are rejected by policy, then repaired. -----------------------
+# --- Unsafe test cases are rejected by policy, then repaired. -----------------
+# A generated test is C as of runtime version 2, so the memory-safety policy
+# applies to it too. Under Google Test it did not apply at all.
 reset_model_calls
-script death --plan "$PLAN" --generate "$GOOD" \
-  --test "$W/files/tests_death.cc" "$W/files/tests.cc"
+script unsafe --plan "$PLAN" --generate "$GOOD" \
+  --test "$W/files/tests_unsafe.c" "$W/files/tests.c"
 seqc --rebuild src/main.seq
 expect_status 0
 expect_out "[policy]   rejected the generated tests"
-expect_out "death tests are not allowed"
+expect_out "is not memory safe"
 expect_model_calls "plan generate test test-repair"
 
 # --- Failing cases are reported and recorded; the workflow still runs. -------
 reset_model_calls
 script failing --plan "$PLAN" --generate "$GOOD" \
-  --test "$W/files/tests_failing.cc"
+  --test "$W/files/tests_failing.c"
 seqc --rebuild src/main.seq
 expect_status 0
 expect_out "[test]     Files.StepsRunInOrder: passed"
@@ -78,7 +85,7 @@ expect_json $B 'd["tests"]["passed"]' 1
 expect_json $B 'd["tests"]["failed"]' 1
 expect_json $B 'd["tests"]["cases"][1]["name"]' Files.TotalIsSixteen
 expect_json $B 'd["tests"]["cases"][1]["passed"]' False
-grep -q "Expected: (16) == (value)" "$(latest_run)logs/test-stdout.log" ||
+grep -q "expected 16, got 15" "$(latest_run)logs/test-stdout.log" ||
   fail "the test log lacks the failure detail"
 
 # A cache hit reuses the test file and its recorded results without running
@@ -92,7 +99,7 @@ expect_no_file "$(latest_run)test-staging"
 
 # --- A crashing test binary is reported, and the build is still accepted. ----
 reset_model_calls
-script crash --plan "$PLAN" --generate "$GOOD" --test "$W/files/tests_crash.cc"
+script crash --plan "$PLAN" --generate "$GOOD" --test "$W/files/tests_crash.c"
 seqc --rebuild src/main.seq
 expect_status 0
 expect_out "the test binary did not finish"
@@ -104,8 +111,8 @@ expect_out "sum=15"
 ACCEPTED_KEY=$(json_get $B 'd["cache_key"]')
 reset_model_calls
 script hopeless --plan "$PLAN" --generate "$GOOD" \
-  --test "$W/files/tests_broken.cc" "$W/files/tests_broken.cc" \
-  "$W/files/tests_broken.cc" "$W/files/tests.cc"
+  --test "$W/files/tests_broken.c" "$W/files/tests_broken.c" \
+  "$W/files/tests_broken.c" "$W/files/tests.c"
 seqc src/main.seq
 expect_status 5
 expect_err "the generated tests were not accepted after 3 attempt(s)"

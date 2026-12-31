@@ -52,7 +52,7 @@ Those that bear on this project, and where:
 | --- | --- |
 | Path Traversal Prevention | `src/core/path.c`, output publishing, `seq_output_open` / `seq_input_open` |
 | Input Validation | `.seq` source, `input/` enumeration, model responses, settings |
-| OS Command Injection Defense | every `argv` array: `gcc`, `g++`, `curl`, `llama-server` |
+| OS Command Injection Defense | every `argv` array: `gcc`, `as`, `ld`, `curl`, `llama-server` |
 | Error Handling | the three error channels in `memory-model.md#3-errors` |
 | Logging | run records under `output/temp/runs/<run-id>/`, mode 0700 |
 | Secrets Management | settings and the environment passed to child processes |
@@ -75,8 +75,11 @@ Those that bear on this project, and where:
 | V16 Security Logging and Error Handling | Yes | Step records, manifests, exit statuses, what is never logged. |
 | V3 Web Frontend, V4 API, V6 Authentication, V7 Session, V8 Authorization, V9 Tokens, V10 OAuth, V11 Cryptography, V12 Secure Communication, V17 WebRTC | No | `seqc` has no web surface, no users, no sessions, no authorization, and no TLS. Inference is loopback-only by design (`security.md`), and SHA-256 is used for integrity, not as a security protocol. |
 
-A requirement-by-requirement conformance table for the applicable chapters
-belongs in `security.md`; it is written in module M11 of the C port.
+The requirement-by-requirement conformance table for those seven chapters is
+[asvs.md](asvs.md), written in module M11 of the C port. It is its own page
+rather than a section of `security.md` because it is 128 rows and would bury
+the page that describes the controls. Target level 2; the counts and the two
+requirements that are not met are at the top of it.
 
 ### Vulnerability data
 
@@ -85,9 +88,9 @@ belongs in `security.md`; it is written in module M11 of the C port.
 C standard library, so there is no dependency tree of its own to scan. What is
 scanned instead:
 
-- the external tools `seqc` invokes: `gcc`, `g++`, `binutils`, `glibc`, `curl`,
-  `llama.cpp`'s `llama-server`, Google Test, and the Linux kernel whose Landlock
-  and seccomp the sandbox depends on;
+- the external tools `seqc` invokes: `gcc`, `binutils`, `glibc`, `curl`,
+  `llama.cpp`'s `llama-server`, and the Linux kernel whose Landlock and seccomp
+  the sandbox depends on;
 - `website/package-lock.json`, the one real dependency tree, against the npm
   advisory set.
 
@@ -95,6 +98,16 @@ scanned instead:
 and fails on a KEV-listed CVE or an EPSS score at or above 0.10. Refresh the
 data with `standards/scripts/update-vuln-db.sh`. The OSV portion is large and
 regenerable; it is not required for the build or the tests.
+
+What the offline data can and cannot match is decided per component and
+recorded in the SBOM, not left to the reader: npm packages by ecosystem,
+`curl` by the semantic-version ranges in its OSV records, glibc by the release
+tags its records enumerate, and `gcc`, `binutils`, `cmake`, and the kernel not
+at all, each with its reason in a `seqc:scan:reason` property. The scan prints
+those as uncovered rather than passing over them. Accepted findings go in
+`docs/vuln-waivers.txt` with evidence and an expiry; `--no-waivers` shows the
+result without them, and `--inventory-only` checks that the SBOM still
+describes the tree without needing the database at all.
 
 ## Reporting
 

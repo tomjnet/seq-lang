@@ -6,7 +6,7 @@
 project files files
 echo "first input" >input/data.txt
 script files --plan "$W/files/plan.json" --generate "$W/files/steps.c" \
-  --test "$W/files/tests.cc"
+  --test "$W/files/tests.c"
 
 seqc src/main.seq
 expect_status 0
@@ -74,8 +74,8 @@ cat >seq.lock <<EOF
   "file": "model.gguf",
   "quantization": "q4_k_m",
   "sha256": "$(printf 'a%.0s' $(seq 64))",
-  "grammar_version": 1,
-  "prompt_version": 1
+  "grammar_version": $SEQ_GRAMMAR_VERSION,
+  "prompt_version": $SEQ_PROMPT_VERSION
 }
 EOF
 rebuilds_after "$LAST_KEY" "locking a model"
@@ -88,7 +88,7 @@ rebuilds_after "$LAST_KEY" "a new seed"
 
 # The scripted model itself (its identity is the script's hash).
 script files2 --plan "$W/files/plan.json" --generate "$W/files/steps.c" \
-  --test "$W/files/tests.cc" --test "$W/files/tests.cc"
+  --test "$W/files/tests.c" --test "$W/files/tests.c"
 rebuilds_after "$LAST_KEY" "a different model"
 
 # Settled again.

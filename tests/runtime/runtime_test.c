@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "seq_runtime.h"
+#include "seq_test.h"
 
 static int g_failures = 0;
 
@@ -35,6 +36,9 @@ static int g_failures = 0;
 
 static int g_calls[4];
 
+/* cppcheck-suppress constParameterPointer
+ * The signature is fixed by seq_step_entry in the published runtime contract
+ * (docs/runtime.md); a const parameter would not be assignable to it. */
 static int step_first(seq_ctx* ctx) {
   g_calls[0]++;
   return ctx->step_index == 1 && strcmp(ctx->step_name, "first") == 0 ? 0 : 9;
@@ -188,6 +192,9 @@ static void check_png_structure(const char* path) {
     uint32_t length = read_be32(data + pos);
     const unsigned char* type = data + pos + 4;
     if (pos + 12 + length > (size_t)size) {
+      /* cppcheck-suppress incorrectStringBooleanError
+       * The always-false condition is the point: this reports the message and
+       * counts a failure at a branch that must not be reached. */
       CHECK(!"chunk runs past the end of the file");
       break;
     }
@@ -258,6 +265,105 @@ static void test_chart(void) {
   CHECK(seq_chart_bar_png("/tmp/abs.png", "t", kLabels, kValues, 3) != 0);
   CHECK(access("bad1.png", F_OK) != 0);
   CHECK(access("bad3.png", F_OK) != 0);
+}
+
+/* --- The version 2 bounded primitives --------------------------------------
+ *
+ * These are what the memory-safety policy points a model at when it rejects
+ * malloc, strcpy, or sprintf, so the replacement has to behave exactly as the
+ * contract in seq_runtime.h says, including on the truncation path: a step that
+ * silently wrote half a result would be worse than one that failed. */
+
+static void test_buf(void) {
+  char storage[8];
+  seq_buf buf;
+
+  CHECK(seq_buf_init(&buf, storage, sizeof(storage)) == 0);
+  CHECK(strcmp(seq_buf_str(&buf), "") == 0);
+  CHECK(buf.truncated == 0);
+
+  CHECK(seq_buf_append(&buf, "abc") == 0);
+  CHECK(strcmp(seq_buf_str(&buf), "abc") == 0);
+  CHECK(seq_buf_appendf(&buf, "%d", 42) == 0);
+  CHECK(strcmp(seq_buf_str(&buf), "abc42") == 0);
+
+  /* Past the capacity: what fits is kept, the rest is dropped, and the buffer
+   * says so rather than pretending. */
+  CHECK(seq_buf_append(&buf, "xyzzy") != 0);
+  CHECK(buf.truncated != 0);
+  CHECK(strlen(seq_buf_str(&buf)) == sizeof(storage) - 1);
+  CHECK(strcmp(seq_buf_str(&buf), "abc42xy") == 0);
+
+  /* truncated latches, so a step can check once at the end. */
+  CHECK(seq_buf_append(&buf, "") != 0);
+
+  /* appendf past the capacity truncates and reports too. */
+  {
+    char small[4];
+    seq_buf tight;
+    CHECK(seq_buf_init(&tight, small, sizeof(small)) == 0);
+    CHECK(seq_buf_appendf(&tight, "%s", "abcdef") != 0);
+    CHECK(tight.truncated != 0);
+    CHECK(strcmp(seq_buf_str(&tight), "abc") == 0);
+  }
+
+  /* A null argument is refused rather than dereferenced. */
+  CHECK(seq_buf_init(&buf, NULL, sizeof(storage)) != 0);
+  CHECK(seq_buf_init(&buf, storage, 0) != 0);
+  CHECK(seq_buf_append(NULL, "x") != 0);
+  CHECK(strcmp(seq_buf_str(NULL), "") == 0);
+}
+
+static void test_index(void) {
+  long values[4] = {10, 20, 30, 40};
+
+  /* In range: the index comes back unchanged, so SEQ_AT reads as an ordinary
+   * subscript at the call site. */
+  CHECK(SEQ_AT(values, 0, 4) == 10);
+  CHECK(SEQ_AT(values, 3, 4) == 40);
+  SEQ_AT(values, 1, 4) = 99;
+  CHECK(values[1] == 99);
+  CHECK(seq_index(2, 4, __FILE__, __LINE__) == 2);
+  /* The out-of-range case aborts by design and so cannot be checked here
+   * without forking, which the run sandbox denies. It is covered end to end by
+   * tests/integration/memory_safety.sh, where a generated program that indexes
+   * past the end is rejected. */
+}
+
+static void test_test_helpers(const char* workdir) {
+  char buffer[64];
+  long got;
+  (void)workdir;
+
+  write_file("harness.txt", "one\ntwo\nthree\n");
+  got = seq_test_read_file("harness.txt", buffer, sizeof(buffer));
+  CHECK(got == 14);
+  CHECK(strcmp(buffer, "one\ntwo\nthree\n") == 0);
+  CHECK(seq_test_count_lines("harness.txt") == 3);
+
+  /* A final line without a newline still counts. */
+  write_file("harness2.txt", "a\nb");
+  CHECK(seq_test_count_lines("harness2.txt") == 2);
+
+  /* A missing file reports -1 rather than an empty result, so a test cannot
+   * mistake "the step wrote nothing" for "the step wrote an empty file". */
+  CHECK(seq_test_read_file("absent.txt", buffer, sizeof(buffer)) == -1);
+  CHECK(seq_test_count_lines("absent.txt") == -1);
+
+  /* Same path rules as the rest of the runtime. */
+  CHECK(seq_test_read_file("../escape.txt", buffer, sizeof(buffer)) == -1);
+  CHECK(seq_test_count_lines("/etc/passwd") == -1);
+
+  /* Truncating read: bounded by the buffer, always terminated. */
+  CHECK(seq_test_read_file("harness.txt", buffer, 4) == 3);
+  CHECK(strcmp(buffer, "one") == 0);
+
+  CHECK(seq_test_streq("a", "a"));
+  CHECK(!seq_test_streq("a", "b"));
+  /* A null on either side is unequal rather than a crash. */
+  CHECK(!seq_test_streq(NULL, "a"));
+  CHECK(!seq_test_streq("a", NULL));
+  CHECK(seq_test_streq(NULL, NULL));
 }
 
 int main(int argc, char* argv[]) {
@@ -393,6 +499,10 @@ int main(int argc, char* argv[]) {
     CHECK(fstat(fd, &info) == 0 && info.st_size == 0);
     close(fd);
   }
+
+  test_buf();
+  test_index();
+  test_test_helpers(argv[2]);
 
   if (g_failures != 0) {
     fprintf(stderr, "%d check(s) failed\n", g_failures);

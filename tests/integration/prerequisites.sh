@@ -5,33 +5,13 @@
 
 project hello hello
 script hello --plan "$W/hello/plan.json" --generate "$W/hello/steps.c" \
-  --test "$W/hello/tests.cc"
+  --test "$W/hello/tests.c"
 
 # --- Missing C compiler. ------------------------------------------------------
 seqc --set toolchain.cc=/nonexistent/bin/gcc src/main.seq
 expect_status 8
 expect_err "C compiler '/nonexistent/bin/gcc' was not found"
 expect_model_calls ""
-
-# --- Missing C++ compiler. ----------------------------------------------------
-seqc --set toolchain.cxx=no-such-g++ src/main.seq
-expect_status 8
-expect_err "C++ compiler 'no-such-g++' was not found"
-expect_err "it builds the generated tests"
-expect_model_calls ""
-
-# --- Missing Google Test. -----------------------------------------------------
-# Only checkable where Google Test is not installed system-wide.
-if [ ! -e /usr/include/gtest/gtest.h ]; then
-  seqc --set toolchain.gtest_root= src/main.seq
-  expect_status 8
-  expect_err "Google Test is not usable"
-  expect_err "libgtest-dev"
-  expect_model_calls ""
-fi
-seqc --set toolchain.gtest_root=/nonexistent/gtest src/main.seq
-expect_status 8
-expect_err "toolchain.gtest_root is not a directory"
 
 # --- Missing runtime or templates. --------------------------------------------
 mkdir -p "$SEQ_WORK/empty-home"
@@ -74,7 +54,7 @@ repair_attempts = 0
 EOF
 script broken --plan "$W/hello/plan.json" \
   --generate "$W/hello/steps_syntax_error.c" "$W/hello/steps.c" \
-  --test "$W/hello/tests.cc"
+  --test "$W/hello/tests.c"
 seqc src/main.seq # file: no repair allowed
 expect_status 5
 expect_err "not accepted after 1 attempt(s)"
@@ -94,7 +74,7 @@ expect_out "[ ok ] platform: Linux x86_64"
 expect_out "[ ok ] sandbox: Landlock ABI"
 expect_out "[ ok ] C compiler:"
 expect_out "[ ok ] static C library:"
-expect_out "[ ok ] Google Test: $SEQ_MINIGTEST_ROOT"
+expect_out "[ ok ] sanitizers: a program links"
 expect_out "[warn] inference runtime: the fake adapter is selected"
 expect_status 0
 expect_out "Execution is possible on this host."
@@ -109,8 +89,8 @@ expect_out "Execution is not possible on this host yet: 2 item(s)"
 SEQC_HOME=/nonexistent "$SEQC" --version >"$OUT" 2>"$ERR"
 STATUS=$?
 expect_status 0
-expect_out "grammar version: 1"
-expect_out "prompt version: 1"
+expect_out "grammar version: $SEQ_GRAMMAR_VERSION"
+expect_out "prompt version: $SEQ_PROMPT_VERSION"
 SEQC_HOME=/nonexistent "$SEQC" --help >"$OUT" 2>"$ERR"
 STATUS=$?
 expect_status 0

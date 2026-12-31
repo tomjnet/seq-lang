@@ -8,7 +8,8 @@
 
 SEQ_MAP_CHECK_LAYOUT(SeqConfigMap);
 
-/* 34 settings, transcribed from the C++ table. */
+/* 33 settings. toolchain.cxx and toolchain.gtest_root went away with Google
+ * Test in M10; build.sanitize_acceptance arrived with it. */
 static const SeqSetting kSettings[] = {
     {"paths.home", "",
      "Directory holding the seqc runtime and templates. Default: " "<seqc>/../lib/seqc."},
@@ -48,16 +49,14 @@ static const SeqSetting kSettings[] = {
      "File that the fake adapter appends one line to per call (tests)."},
     {"toolchain.cc", "gcc",
      "C compiler."},
-    {"toolchain.cxx", "g++",
-     "C++ compiler used for generated tests."},
-    {"toolchain.gtest_root", "",
-     "Google Test prefix with include/ and lib/, when it is not installed " "system-wide."},
     {"build.repair_attempts", "2",
      "Repair attempts after the initial generation."},
     {"build.compile_timeout_seconds", "180",
      "Wall-clock limit for one compiler invocation."},
     {"build.compile_memory_mb", "4096",
      "Address-space limit for compiler processes."},
+    {"build.sanitize_acceptance", "true",
+     "Build and run the accepted program a second time under the address " "and undefined-behaviour sanitizers before publishing it."},
     {"limits.cpu_seconds", "30",
      "CPU time for a generated program."},
     {"limits.wall_seconds", "60",
@@ -232,6 +231,16 @@ SeqStatus seq_config_parse_toml(SeqArena *arena, SeqStr text,
     *error = SEQ_STR_EMPTY;
   }
 
+  /* Checked once, over the whole file, before anything is split: a key or a
+   * value that is not valid UTF-8 reaches diagnostics and the build manifest,
+   * and a manifest is JSON, which has to be UTF-8 to be readable at all. The
+   * `.seq` front end has always rejected invalid UTF-8 this way; this is the
+   * other file a user writes by hand, and it did not. Found in M12 by
+   * fuzz_config, on a quoted value holding an unpaired surrogate. */
+  if (!seq_str_is_valid_utf8(text)) {
+    return toml_fail(arena, error, 1u, "the file is not valid UTF-8");
+  }
+
   SeqStrVec lines;
   SEQ_TRY(seq_str_split_lines(arena, text, &lines));
 
@@ -325,13 +334,69 @@ SEQ_NODISCARD static SeqStatus unknown_key(SeqArena *arena, SeqStr *error,
                                            const char *prefix, SeqStr key) {
   if (error != nullptr) {
     SeqStrBuf buf;
-    if (seq_strbuf_init(&buf, arena, key.len + 64u) == kSeqOk &&
+    if (seq_strbuf_init(&buf, arena, key.len + 72u) == kSeqOk &&
         seq_strbuf_append_cstr(&buf, prefix) == kSeqOk &&
-        seq_strbuf_append(&buf, key) == kSeqOk) {
+        seq_strbuf_push(&buf, '\'') == kSeqOk &&
+        seq_strbuf_append(&buf, key) == kSeqOk &&
+        seq_strbuf_push(&buf, '\'') == kSeqOk) {
       *error = seq_strbuf_str(&buf);
     }
   }
   return kSeqErrInvalidArgument;
+}
+
+/* True when every byte is a decimal digit and there is at least one. */
+static bool is_digits(SeqStr s) {
+  if (s.len == 0u) {
+    return false;
+  }
+  for (size_t i = 0u; i < s.len; ++i) {
+    if (s.ptr[i] < '0' || s.ptr[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* A setting is numeric when its built-in default is a run of digits. Every
+ * such setting is checked after the whole chain has been resolved, so that a
+ * bad value from any layer - a flag, the environment, or the configuration
+ * file - is reported the same way.
+ *
+ * This pass was missing from the M3 port and was found in M9, when
+ * tests/integration/prerequisites.sh first reached the C path. Without it
+ * `--set limits.cpu_seconds=forever` was accepted and then read as 0, which
+ * means "no limit": a typo would silently switch a limit off. */
+SEQ_NODISCARD static SeqStatus check_numeric_settings(SeqArena *arena,
+                                                      const SeqConfig *config,
+                                                      SeqStr *error) {
+  size_t count = 0u;
+  const SeqSetting *const settings = seq_settings_all(&count);
+  for (size_t i = 0u; i < count; ++i) {
+    if (!is_digits(seq_str_from_cstr(settings[i].default_value))) {
+      continue;
+    }
+    const SeqStr key = seq_str_from_cstr(settings[i].key);
+    const SeqStr value = seq_config_get(config, key);
+    /* Twelve digits is well past every limit the settings express and keeps
+     * the value inside an int64 with room to spare. */
+    if (is_digits(value) && value.len <= 12u) {
+      continue;
+    }
+    if (error != nullptr) {
+      SeqStrBuf buf;
+      if (seq_strbuf_init(&buf, arena, key.len + value.len + 80u) == kSeqOk &&
+          seq_strbuf_appendf(&buf,
+                             "setting '%" SEQ_STR_FMT
+                             "' must be a nonnegative integer, got "
+                             "'%" SEQ_STR_FMT "'",
+                             SEQ_STR_ARG(key), SEQ_STR_ARG(value)) == kSeqOk) {
+        *error = seq_strbuf_str(&buf);
+      }
+    }
+    return kSeqErrInvalidArgument;
+  }
+  return kSeqOk;
 }
 
 SeqStatus seq_config_load(SeqConfig *config, SeqArena *arena,
@@ -355,8 +420,8 @@ SeqStatus seq_config_load(SeqConfig *config, SeqArena *arena,
     for (size_t i = 0u; i < SEQ_MAP_LEN(&from_file); ++i) {
       const SeqStr key = SEQ_MAP_KEY_AT(&from_file, i);
       if (seq_settings_find(key) == nullptr) {
-        return unknown_key(arena, error, "unknown setting in configuration file: ",
-                           key);
+        return unknown_key(arena, error,
+                           "unknown setting in configuration file: ", key);
       }
       SEQ_TRY(seq_config_set(config, key, *SEQ_MAP_VALUE_AT(&from_file, i)));
     }
@@ -377,6 +442,16 @@ SeqStatus seq_config_load(SeqConfig *config, SeqArena *arena,
         SEQ_TRY(seq_config_set(config, key, value));
       }
     }
+    /* SEQC_HOME is the short, documented spelling of SEQC_PATHS_HOME
+     * (docs/architecture.md). The M3 port dropped it; M9 found that out when
+     * tests/integration/prerequisites.sh first reached the C path. It is
+     * applied after the generated names so that the documented short form
+     * wins, which is what install.sh and the README tell people to set. */
+    SeqStr home = SEQ_STR_EMPTY;
+    if (environment_lookup(SEQ_STR_LIT("SEQC_HOME"), arena, &home,
+                           environment_context)) {
+      SEQ_TRY(seq_config_set(config, SEQ_STR_LIT("paths.home"), home));
+    }
   }
 
   /* 3. --set flags, highest precedence. */
@@ -384,19 +459,38 @@ SeqStatus seq_config_load(SeqConfig *config, SeqArena *arena,
     for (size_t i = 0u; i < overrides->len; ++i) {
       const SeqStr entry = overrides->items[i];
       size_t equals;
-      if (!seq_str_find_byte(entry, '=', &equals)) {
-        return unknown_key(arena, error,
-                           "expected key=value in --set, got: ", entry);
+      if (!seq_str_find_byte(entry, '=', &equals) || equals == 0u) {
+        return unknown_key(arena, error, "--set expects key=value, got ",
+                           entry);
       }
       const SeqStr key = seq_str_trim(seq_str_take(entry, equals));
       const SeqStr value = seq_str_from(entry, equals + 1u);
       if (seq_settings_find(key) == nullptr) {
-        return unknown_key(arena, error, "unknown setting: ", key);
+        return unknown_key(arena, error, "unknown setting ", key);
       }
       SEQ_TRY(seq_config_set(config, key, value));
     }
   }
-  return kSeqOk;
+
+  return check_numeric_settings(arena, config, error);
+}
+
+bool seq_config_env_getenv(SeqStr name, SeqArena *arena, SeqStr *out_value,
+                           void *context) {
+  (void)context;
+  SEQ_CHECK(arena != nullptr && out_value != nullptr);
+
+  const char *text = nullptr;
+  if (seq_str_to_cstr(arena, name, &text) != kSeqOk) {
+    return false;
+  }
+  const char *const value = getenv(text);
+  if (value == nullptr) {
+    return false;
+  }
+  /* Copied, so nothing downstream holds a pointer into the environment block;
+   * a later setenv would otherwise move it. */
+  return seq_str_dup(arena, seq_str_from_cstr(value), out_value) == kSeqOk;
 }
 
 /* --- Paths ----------------------------------------------------------------

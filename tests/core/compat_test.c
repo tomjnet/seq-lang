@@ -101,6 +101,10 @@ static void check_dialect(void) {
    * insists on it. That this function compiles at all is the regression test
    * for the dialect flag; the runtime checks only guard against a shim that
    * compiles but behaves wrongly. */
+  /* cppcheck-suppress constVariablePointer
+   * Deliberately not const: the point is that `nullptr` converts to a plain
+   * object pointer, which is what a C17 build cannot do. Making it const would
+   * test a different conversion. */
   void *null_pointer = nullptr;
   CHECK(null_pointer == nullptr);
 

@@ -32,6 +32,18 @@ static int result_of(int rc) {
   return (errno == EACCES || errno == EPERM) ? 1 : 2;
 }
 
+/* Same, for a probe whose success value is a descriptor. The sandboxed run
+ * expects EPERM and gets no descriptor; the unsandboxed control run succeeds,
+ * and the descriptor has to be closed even though the process is about to
+ * exit, or -Wanalyzer-fd-leak reports it on every analyze build. */
+static int result_of_fd(int fd) {
+  if (fd >= 0) {
+    close(fd);
+    return 0;
+  }
+  return result_of(fd);
+}
+
 static int inspect(int argc) {
   struct stat info;
   char cwd[1024];
@@ -111,13 +123,13 @@ int main(int argc, char* argv[]) {
     return result_of(rename(arg, argv[3]));
   }
   if (strcmp(action, "socket") == 0) {
-    return result_of(socket(AF_INET, SOCK_STREAM, 0));
+    return result_of_fd(socket(AF_INET, SOCK_STREAM, 0));
   }
   if (strcmp(action, "socket-udp") == 0) {
-    return result_of(socket(AF_INET, SOCK_DGRAM, 0));
+    return result_of_fd(socket(AF_INET, SOCK_DGRAM, 0));
   }
   if (strcmp(action, "socket-unix") == 0) {
-    return result_of(socket(AF_UNIX, SOCK_STREAM, 0));
+    return result_of_fd(socket(AF_UNIX, SOCK_STREAM, 0));
   }
   if (strcmp(action, "fork") == 0) {
     pid_t pid = fork();

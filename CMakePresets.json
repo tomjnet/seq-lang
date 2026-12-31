@@ -12,28 +12,73 @@
       "name": "dev",
       "displayName": "Debug",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SEQ_WERROR": "ON"
+      }
     },
     {
       "name": "release",
       "displayName": "Release",
       "inherits": "base",
+      "description": "SEQ_WERROR stays off: install.sh builds this from source on machines with newer compilers, and a new warning must not stop an install.",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
       "name": "asan",
-      "displayName": "Debug with sanitizers (GCC or Clang)",
+      "displayName": "Debug with address and undefined-behavior sanitizers",
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "SEQ_SANITIZE": "ON"
+        "SEQ_SANITIZE": "ON",
+        "SEQ_WERROR": "ON"
+      }
+    },
+    {
+      "name": "ubsan",
+      "displayName": "Debug with the undefined-behavior sanitizer only",
+      "inherits": "base",
+      "description": "Separate from asan because UBSan alone catches signed overflow and bad shifts in code paths that ASan's allocator interception perturbs, and it runs fast enough for the whole integration suite.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SEQ_UBSAN_ONLY": "ON",
+        "SEQ_WERROR": "ON"
+      }
+    },
+    {
+      "name": "analyze",
+      "displayName": "GCC static analyzer",
+      "inherits": "base",
+      "description": "-fanalyzer is GCC-only and applies to C, not C++, so it reports on src/core/ and runtime/ and will have little to say until the port is further along.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_C_FLAGS": "-fanalyzer",
+        "SEQ_WERROR": "OFF"
+      }
+    },
+    {
+      "name": "fuzz",
+      "displayName": "Clang with libFuzzer",
+      "inherits": "base",
+      "description": "Clang is required: GCC has no libFuzzer. SEQ_SANITIZE is on so that seq_core itself is instrumented; without it libFuzzer would find inputs but ASan would see nothing inside the library under test.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "SEQ_FUZZ": "ON",
+        "SEQ_SANITIZE": "ON",
+        "SEQ_WERROR": "ON"
       }
     }
   ],
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev" },
     { "name": "release", "configurePreset": "release" },
-    { "name": "asan", "configurePreset": "asan" }
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "ubsan", "configurePreset": "ubsan" },
+    { "name": "analyze", "configurePreset": "analyze" },
+    { "name": "fuzz", "configurePreset": "fuzz" }
   ],
   "testPresets": [
     {
@@ -49,6 +94,16 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "ubsan",
+      "configurePreset": "ubsan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "analyze",
+      "configurePreset": "analyze",
       "output": { "outputOnFailure": true }
     }
   ]

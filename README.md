@@ -199,6 +199,8 @@ A failed build never replaces the last accepted build and never runs a stale exe
 - [docs/architecture.md](docs/architecture.md): pipeline, model protocol, build cache, manifests, settings.
 - [docs/runtime.md](docs/runtime.md): the contract between `seqc` and generated code, the runtime API, generated tests.
 - [docs/security.md](docs/security.md): the sandbox, what it denies, where it was tested, known limits.
+- [docs/memory-model.md](docs/memory-model.md): the ownership rules all C in this repository follows, and the four layers that hold generated code to them.
+- [docs/standards.md](docs/standards.md): the external style and security standards this project answers to.
 - [docs/decisions.md](docs/decisions.md): decisions made at the plan's gates and open items.
 - [docs/legacy.md](docs/legacy.md): how seq-lang and `seqc` differ from seq-lang-legacy and `seqc_legacy`.
 - SeqAtom Model: In-progress: https://huggingface.co/tomjnet/SeqAtom-Coder-1.5B-Instruct

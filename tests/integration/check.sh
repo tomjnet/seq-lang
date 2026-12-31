@@ -7,7 +7,7 @@ L="$SEQ_FIXTURES/language"
 
 # Neither a model nor a compiler is available to this test.
 unset SEQC_MODEL_ADAPTER SEQC_MODEL_FAKE_LOG SEQC_TOOLCHAIN_GTEST_ROOT
-export SEQC_TOOLCHAIN_CC=/nonexistent/gcc SEQC_TOOLCHAIN_CXX=/nonexistent/g++
+export SEQC_TOOLCHAIN_CC=/nonexistent/gcc
 export SEQC_MODEL_LLAMA_SERVER=/nonexistent/llama-server
 
 # --- Valid workflows. ---------------------------------------------------------

@@ -32,6 +32,7 @@
 #include "core/compat.h"
 #include "core/result.h"
 #include "core/slice.h"
+#include "core/vec.h"
 
 /* PATH_MAX is not a reliable bound (it varies, and some filesystems exceed
  * it), so seqc sets its own and enforces it. Long enough for any real project
@@ -172,5 +173,71 @@ typedef enum SeqFileKind {
 SEQ_NODISCARD SeqStatus seq_path_kind_at(SeqDir dir, SeqStr relative,
                                          SEQ_MUT SeqArena *arena,
                                          SeqFileKind *out);
+
+/* --- Listing and removal --------------------------------------------------
+ *
+ * Added in M6, for input enumeration and `seqc clean`. Both walk a tree, and
+ * both do it through descriptors rather than by rebuilding paths, for the
+ * reason at the top of this header.
+ */
+
+typedef struct SeqDirEntry {
+  /* Arena-owned, relative to the directory listed. Never "." or "..". */
+  SeqStr name;
+  SeqFileKind kind;
+} SeqDirEntry;
+
+SEQ_VEC_DECLARE(SeqDirEntryVec, SeqDirEntry);
+
+/* The direct children of `dir`, sorted by name byte value.
+ *
+ * Sorted because the order matters beyond tidiness: the input manifest feeds
+ * the cache key, so a readdir order that varies by filesystem would change the
+ * key for an unchanged project. Byte order rather than a locale collation for
+ * the same reason.
+ *
+ * `out` is initialized by this call; a vector passed in is overwritten. */
+SEQ_NODISCARD SeqStatus seq_dir_list(SeqDir dir, SEQ_MUT SeqArena *arena,
+                                     SEQ_MUT SeqDirEntryVec *out);
+
+/* Removes `relative` under `dir`, recursively if it is a directory. Succeeds
+ * when it is already absent, so it can run unconditionally.
+ *
+ * A symlink is unlinked, never descended into: `seqc clean` removing a tree
+ * that a link inside it points out of would delete the user's files. */
+SEQ_NODISCARD SeqStatus seq_dir_remove_all(SeqDir dir, SeqStr relative,
+                                           SEQ_MUT SeqArena *arena);
+
+/* Removes one non-directory entry. Succeeds when it is already absent. */
+SEQ_NODISCARD SeqStatus seq_dir_remove_file(SeqDir dir, SeqStr relative,
+                                            SEQ_MUT SeqArena *arena);
+
+/* Renames `from` under `from_dir` to `to` under `to_dir`, replacing the target
+ * if it exists. Both paths are checked as relative paths first.
+ *
+ * Used where a file has to appear complete or not at all: the downloaded model
+ * weights are verified under a `.partial` name and renamed only once the hash
+ * matches, so a half-written or wrong file can never occupy the slot the
+ * inference runtime reads from. */
+SEQ_NODISCARD SeqStatus seq_dir_rename(SeqDir from_dir, SeqStr from,
+                                       SeqDir to_dir, SeqStr to,
+                                       SEQ_MUT SeqArena *arena);
+
+/* --- Making a path absolute ------------------------------------------------
+ *
+ * These are the two entry points that accept an absolute path, because they
+ * are what establishes a root. Everything below a root stays relative. */
+
+/* `path` against the working directory, lexically. Touches no filesystem and
+ * resolves no symlink, so an existing path is not required. */
+SEQ_NODISCARD SeqStatus seq_path_absolute(SEQ_MUT SeqArena *arena, SeqStr path,
+                                          SeqStr *out);
+
+/* Every component resolved by the kernel, as realpath does.
+ * kSeqErrNotFound when a component is missing. Use this where the resolved
+ * identity matters - deciding that two paths name the same project - and
+ * seq_path_absolute where only the spelling does. */
+SEQ_NODISCARD SeqStatus seq_path_canonical(SEQ_MUT SeqArena *arena, SeqStr path,
+                                           SeqStr *out);
 
 #endif /* SEQ_CORE_PATH_H_ */

@@ -237,3 +237,84 @@ int seq_run(const seq_step_entry* steps, int count) {
   }
   return 0;
 }
+
+/* --- Bounded text and arrays (version 2) ---------------------------------- */
+
+int seq_buf_init(seq_buf* buf, char* storage, size_t capacity) {
+  if (buf == NULL || storage == NULL || capacity == 0) {
+    return 1;
+  }
+  buf->data = storage;
+  buf->capacity = capacity;
+  buf->length = 0;
+  buf->truncated = 0;
+  storage[0] = '\0';
+  return 0;
+}
+
+int seq_buf_append(seq_buf* buf, const char* text) {
+  size_t room;
+  size_t wanted;
+
+  if (buf == NULL || buf->data == NULL || text == NULL) {
+    return 1;
+  }
+  room = buf->capacity - 1 - buf->length;
+  wanted = strlen(text);
+  if (wanted > room) {
+    wanted = room;
+    buf->truncated = 1;
+  }
+  memcpy(buf->data + buf->length, text, wanted);
+  buf->length += wanted;
+  buf->data[buf->length] = '\0';
+  return buf->truncated;
+}
+
+int seq_buf_appendf(seq_buf* buf, const char* format, ...) {
+  va_list args;
+  int written;
+  size_t room;
+
+  if (buf == NULL || buf->data == NULL || format == NULL) {
+    return 1;
+  }
+  room = buf->capacity - buf->length;
+  va_start(args, format);
+  /* vsnprintf, never sprintf: it is bounded and it reports what it would have
+   * written, which is how truncation is detected rather than guessed. */
+  written = vsnprintf(buf->data + buf->length, room, format, args);
+  va_end(args);
+  if (written < 0) {
+    buf->data[buf->length] = '\0';
+    buf->truncated = 1;
+    return 1;
+  }
+  if ((size_t)written >= room) {
+    buf->length = buf->capacity - 1;
+    buf->truncated = 1;
+  } else {
+    buf->length += (size_t)written;
+  }
+  buf->data[buf->length] = '\0';
+  return buf->truncated;
+}
+
+const char* seq_buf_str(const seq_buf* buf) {
+  if (buf == NULL || buf->data == NULL) {
+    return "";
+  }
+  return buf->data;
+}
+
+size_t seq_index(size_t index, size_t count, const char* file, int line) {
+  if (index < count) {
+    return index;
+  }
+  /* Reported before aborting, because the supervisor only sees SIGABRT and the
+   * step it happened in; without this line nobody would know which index. */
+  fprintf(stderr, "%s:%d: index %zu out of range for %zu element(s)\n",
+          file != NULL ? file : "?", line, index, count);
+  fflush(stderr);
+  abort();
+}

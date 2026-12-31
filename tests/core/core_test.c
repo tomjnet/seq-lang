@@ -8,6 +8,9 @@
  * The trapping accessors are tested through the panic hook, since calling one
  * out of range aborts the process by design.
  */
+/* fmemopen, used to capture what seq_str_write_display puts on a stream. */
+#define _POSIX_C_SOURCE 200809L
+
 #include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
@@ -315,6 +318,42 @@ static void test_utf8(void) {
   CHECK(seq_str_is_printable_ascii(SEQ_STR_LIT("ok text\n")));
   CHECK(!seq_str_is_printable_ascii(SEQ_STR_LIT("bad\x01")));
   CHECK(!seq_str_is_printable_ascii(SEQ_STR_LIT("\xC3\xA9")));
+}
+
+/* Untrusted text on its way to a terminal. The cases that matter are the
+ * escape introducer and the carriage return: the first can move the cursor and
+ * recolour the lines above, the second can overwrite the line just printed, so
+ * a rejected build could be made to read as an accepted one. */
+static void test_write_display(void) {
+  static const struct {
+    SeqStr input;
+    const char *expected;
+  } cases[] = {
+      {SEQ_STR_INIT("plain text"), "plain text"},
+      {SEQ_STR_INIT("two\nlines\tapart"), "two\nlines\tapart"},
+      {SEQ_STR_INIT("\x1b[31mred"), "<1b>[31mred"},
+      {SEQ_STR_INIT("overwrite\rme"), "overwrite<0d>me"},
+      {SEQ_STR_INIT("bell\x07"), "bell<07>"},
+      {SEQ_STR_INIT("del\x7f"), "del<7f>"},
+      {SEQ_STR_INIT("\x1b\x1b"), "<1b><1b>"},
+      /* UTF-8 is passed through: it is text, not control. */
+      {SEQ_STR_INIT("caf\xC3\xA9"), "caf\xC3\xA9"},
+      {SEQ_STR_INIT(""), ""},
+  };
+
+  const size_t case_count = sizeof(cases) / sizeof(cases[0]);
+  for (size_t i = 0u; i < case_count; ++i) {
+    char buffer[64] = {0};
+    FILE *const stream = fmemopen(buffer, sizeof(buffer), "w");
+    CHECK(stream != nullptr);
+    if (stream == nullptr) {
+      continue;
+    }
+    seq_str_write_display(stream, cases[i].input);
+    (void)fputc('\0', stream);
+    CHECK(fclose(stream) == 0);
+    CHECK(strcmp(buffer, cases[i].expected) == 0);
+  }
 }
 
 /* --- Strings -------------------------------------------------------------- */
@@ -876,6 +915,7 @@ int main(int argc, char *argv[]) {
   test_checked();
   test_slice();
   test_utf8();
+  test_write_display();
   test_str(&arena);
   test_vec(&arena);
   test_map(&arena);

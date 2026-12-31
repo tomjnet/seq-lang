@@ -113,6 +113,29 @@ SeqUtf8Decoded seq_utf8_decode(SeqStr s, size_t offset) {
   return (SeqUtf8Decoded){.code_point = code_point, .length = length};
 }
 
+void seq_str_write_display(FILE *stream, SeqStr text) {
+  size_t run = 0u;
+  for (size_t i = 0u; i < text.len; ++i) {
+    const unsigned char byte = text.ptr[i];
+    const bool safe =
+        byte >= 0x20u ? byte != 0x7Fu : (byte == '\n' || byte == '\t');
+    if (safe) {
+      ++run;
+      continue;
+    }
+    /* Written in runs so that ordinary text costs one fwrite, not one per
+     * byte. */
+    if (run != 0u) {
+      (void)fwrite(text.ptr + i - run, 1u, run, stream);
+      run = 0u;
+    }
+    (void)fprintf(stream, "<%02x>", (unsigned)byte);
+  }
+  if (run != 0u) {
+    (void)fwrite(text.ptr + text.len - run, 1u, run, stream);
+  }
+}
+
 bool seq_str_is_printable_ascii(SeqStr s) {
   for (size_t i = 0u; i < s.len; ++i) {
     const unsigned char byte = s.ptr[i];
@@ -269,11 +292,13 @@ SeqStatus seq_strbuf_append_i64(SeqStrBuf *buf, int64_t value) {
   return seq_strbuf_append_u64(buf, (uint64_t)value);
 }
 
-SeqStatus seq_strbuf_appendf(SeqStrBuf *buf, const char *format, ...) {
+SeqStatus seq_strbuf_vappendf(SeqStrBuf *buf, const char *format,
+                              va_list args) {
   SEQ_REQUIRE(buf != nullptr && format != nullptr);
 
+  /* A va_list may be read only once, so the sizing pass gets a copy. */
   va_list probe;
-  va_start(probe, format);
+  va_copy(probe, args);
   const int needed = vsnprintf(nullptr, 0u, format, probe);
   va_end(probe);
   if (needed < 0) {
@@ -283,19 +308,25 @@ SeqStatus seq_strbuf_appendf(SeqStrBuf *buf, const char *format, ...) {
   const size_t length = (size_t)needed;
   SEQ_TRY(seq_strbuf_reserve(buf, length));
 
-  va_list args;
-  va_start(args, format);
   /* capacity is at least len + length + 1 after the reserve above, so this
    * cannot truncate. */
-  const int written =
-      vsnprintf((char *)(buf->ptr + buf->len), buf->capacity - buf->len,
-                format, args);
-  va_end(args);
+  const int written = vsnprintf((char *)(buf->ptr + buf->len),
+                                buf->capacity - buf->len, format, args);
   if (written < 0 || (size_t)written != length) {
     return kSeqErrInvalidArgument;
   }
   buf->len += length;
   return kSeqOk;
+}
+
+SeqStatus seq_strbuf_appendf(SeqStrBuf *buf, const char *format, ...) {
+  SEQ_REQUIRE(buf != nullptr && format != nullptr);
+
+  va_list args;
+  va_start(args, format);
+  const SeqStatus status = seq_strbuf_vappendf(buf, format, args);
+  va_end(args);
+  return status;
 }
 
 SeqStatus seq_strbuf_to_cstr(SeqStrBuf *buf, const char **out) {

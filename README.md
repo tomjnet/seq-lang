@@ -29,7 +29,7 @@ flowchart TD
     plan --> gen["Model writes the C step functions"]
     gen --> cc["Policy check, gcc -O3 -S, link"]
     cc -- "error: repair,<br/>at most 2" --> gen
-    cc --> tests["Model writes Google Test cases;<br/>they are built and run in the sandbox"]
+    cc --> tests["Model writes test cases;<br/>they are built and run in the sandbox"]
     tests --> accept["Accept the build:<br/>.c, .s, .bin, and tests"]
     accept --> run["Run the program in the sandbox"]
     run --> publish["Validate outputs and<br/>publish them to output/"]
@@ -37,17 +37,19 @@ flowchart TD
 
 ## Status
 
-Version 0.1.0, Linux x86_64. The compiler pipeline is implemented and covered by a deterministic test suite that uses a scripted model.
+Version 0.2.0, Linux x86_64. The compiler pipeline is implemented and covered by a deterministic test suite of 45 tests that uses a scripted model, run on four build configurations including ASan and UBSan.
 
-**Not yet verified with a real model.** The feasibility spike of the plan (Phase 0) and every live-model acceptance criterion need llama.cpp and the model weights, which were not available when this was built. The llama.cpp adapter is tested only against a local stand-in for `llama-server`. [docs/decisions.md](docs/decisions.md) lists what was decided, what was measured, and what is still open.
+The compiler is C23. It was written in C++20 for 0.1.0 and ported module by module for 0.2.0, with the existing suites as the oracle: the diagnostic codes, exit statuses, cache key inputs, and sandbox denials are unchanged. [docs/memory-model.md](docs/memory-model.md) is the model the C holds to, on both sides of the compiler: the same rules apply to the C a model writes, and [docs/runtime.md](docs/runtime.md#memory-safety) describes the four layers that enforce them there.
+
+**The pipeline works end to end with a real model; the reference model does not write correct programs.** Phase 0 was run on 2026-12-31 against llama.cpp and the pinned Qwen2.5-Coder-1.5B weights: 10 builds of each example. Plans validated 20 of 20 and `hello` compiled 10 of 10, but correct behaviour was 0 of 10 on both examples, and the three-step `top3Company` never compiled at all. The compiler caught every bad program at the layer meant to catch it; the model is the bottleneck. Measurements, failure modes, and what to try next are in [docs/decisions.md](docs/decisions.md#model-feasibility-phase-0-run-and-failed).
 
 ## Requirements
 
 | To | You need |
 | --- | --- |
-| Build `seqc` | CMake 3.28 or newer, Ninja, GCC 13 or newer (or another C++20 compiler) |
+| Build `seqc` | CMake 3.28 or newer, Ninja, and GCC 13 or newer or Clang 18 or newer, in C23 mode |
 | Run the test suite | The above, plus `python3`, `bash`, and `curl` |
-| Compile and run workflows | Linux x86_64 with kernel 6.2 or newer (Landlock ABI 3), GCC with the static C library, `g++`, Google Test, and llama.cpp's `llama-server` |
+| Compile and run workflows | Linux x86_64 with kernel 6.2 or newer (Landlock ABI 3), GCC with the static C library, and llama.cpp's `llama-server` |
 
 The reference environment is Ubuntu 24.04 LTS. On Ubuntu:
 
@@ -76,7 +78,7 @@ It downloads the package of the latest release and verifies its SHA-256 checksum
 | Option | Effect |
 | --- | --- |
 | `--prefix DIR` | Install under `DIR` instead of `~/.local`. |
-| `--ref REF` | A release tag such as `v0.1.0`, or a branch when building from source. |
+| `--ref REF` | A release tag such as `v0.2.0`, or a branch when building from source. |
 | `--binary`, `--from-source` | Use only the release package, or always build. |
 | `--source DIR` | Build from a local checkout. |
 | `--check` | Report what is missing without installing. |
@@ -121,7 +123,7 @@ cd build/release && cpack
 To release, set the version in `CMakeLists.txt`, give its `CHANGELOG.md` heading a date in place of "unreleased", and push the tag:
 
 ```sh
-git tag -a v0.1.0 -m "seqc 0.1.0" && git push origin v0.1.0
+git tag -a v0.2.0 -m "seqc 0.2.0" && git push origin v0.2.0
 ```
 
 The release workflow refuses a tag that does not match both files.
@@ -174,7 +176,7 @@ top3Company/
         ├── top3Company.c    generated program
         ├── top3Company.s    its optimized assembly
         ├── top3Company.bin  executable linked from that assembly
-        ├── test/            generated Google Test file and binary
+        ├── test/            generated test file and binary
         ├── build.json       manifest of the accepted build
         └── runs/<run-id>/   plan, attempts, logs, and manifests of each run
 ```
@@ -199,6 +201,9 @@ A failed build never replaces the last accepted build and never runs a stale exe
 - [docs/architecture.md](docs/architecture.md): pipeline, model protocol, build cache, manifests, settings.
 - [docs/runtime.md](docs/runtime.md): the contract between `seqc` and generated code, the runtime API, generated tests.
 - [docs/security.md](docs/security.md): the sandbox, what it denies, where it was tested, known limits.
+- [docs/threat-model.md](docs/threat-model.md): what is being defended, against whom, and what is deliberately not defended.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability, and what counts as one.
+- [docs/asvs.md](docs/asvs.md): OWASP ASVS 5.0 conformance, requirement by requirement.
 - [docs/memory-model.md](docs/memory-model.md): the ownership rules all C in this repository follows, and the four layers that hold generated code to them.
 - [docs/standards.md](docs/standards.md): the external style and security standards this project answers to.
 - [docs/decisions.md](docs/decisions.md): decisions made at the plan's gates and open items.
@@ -207,4 +212,4 @@ A failed build never replaces the last accepted build and never runs a stale exe
 
 ## License
 
-MIT for the original code in this repository. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Model weights, llama.cpp, GCC, and Google Test keep their own licenses.
+MIT for the original code in this repository. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Model weights, llama.cpp, GCC, and glibc keep their own licenses. [docs/sbom.cdx.json](docs/sbom.cdx.json) is the machine-readable inventory; [SECURITY.md](SECURITY.md) is how to report a vulnerability.

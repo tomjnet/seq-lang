@@ -62,6 +62,13 @@ SEQ_NODISCARD SeqStatus seq_config_defaults(SEQ_MUT SeqConfig *config,
 typedef bool (*SeqEnvLookup)(SeqStr name, SEQ_MUT SeqArena *arena,
                              SeqStr *out_value, void *context);
 
+/* The lookup that reads the real environment. `context` is ignored. Added in
+ * M9 so that the CLI does not have to write one, and kept out of the tests on
+ * purpose: they pass nullptr so that a stray SEQC_* variable in the
+ * developer's shell cannot change a result. */
+SEQ_NODISCARD bool seq_config_env_getenv(SeqStr name, SEQ_MUT SeqArena *arena,
+                                         SeqStr *out_value, void *context);
+
 SEQ_NODISCARD SeqStatus seq_config_load(SEQ_MUT SeqConfig *config,
                                         SEQ_MUT SeqArena *arena,
                                         SEQ_BORROWED const SeqStrVec *overrides,

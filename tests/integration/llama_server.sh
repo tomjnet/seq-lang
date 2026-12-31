@@ -25,8 +25,8 @@ write_lock() {
   "file": "$FILE",
   "quantization": "q4",
   "sha256": "$SHA",
-  "grammar_version": 1,
-  "prompt_version": 1
+  "grammar_version": $SEQ_GRAMMAR_VERSION,
+  "prompt_version": $SEQ_PROMPT_VERSION
 }
 EOF
 }
@@ -53,7 +53,7 @@ project files files
 write_lock
 mock_script good --plan "$W/files/plan.json" \
   --generate "$W/files/steps_syntax.c" "$W/files/steps.c" \
-  --test "$W/files/tests.cc"
+  --test "$W/files/tests.c"
 
 # --- The whole pipeline through the adapter, including one repair. -----------
 seqc src/main.seq
@@ -128,7 +128,7 @@ expect_err "inference server answered HTTP 500"
 
 # --- Weights that do not match the lock are never loaded. ---------------------
 mock_script good2 --plan "$W/files/plan.json" --generate "$W/files/steps.c" \
-  --test "$W/files/tests.cc"
+  --test "$W/files/tests.c"
 echo "tampered" >>"$CACHED"
 : >"$REQ"
 seqc --rebuild src/main.seq

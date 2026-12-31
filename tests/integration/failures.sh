@@ -6,10 +6,10 @@
 PLAN="$W/files/plan.json"
 # These programs are not meant to pass their tests; one trivial case keeps
 # the build acceptable.
-cat >"$SEQ_WORK/trivial_tests.cc" <<'EOF'
-TEST(Trivial, Passes) { EXPECT_EQ(1, 1); }
+cat >"$SEQ_WORK/trivial_tests.c" <<'EOF'
+SEQ_TEST(Trivial, Passes) { SEQ_EXPECT_EQ(1, 1); }
 EOF
-TESTS="$SEQ_WORK/trivial_tests.cc"
+TESTS="$SEQ_WORK/trivial_tests.c"
 
 # --- A failing step stops the workflow. ---------------------------------------
 project files files

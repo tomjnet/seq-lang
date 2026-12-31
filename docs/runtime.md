@@ -1,6 +1,11 @@
 # The runtime contract
 
-**Runtime version:** 1
+**Runtime version:** 2
+
+Version 2 (M10) changed two things from version 1. Generated tests are C against
+`seq_test.h` rather than C++ against Google Test, and dynamic memory and string
+building go through the bounded primitives below, because `malloc`, `strcpy`,
+`sprintf`, `alloca`, and variable length arrays are now rejected.
 
 A generated program is one C17 translation unit with three parts. The model writes only the middle one.
 
@@ -83,7 +88,7 @@ The test suite decodes the output with Python's `zlib`, which is independent of 
 
 ## Hygiene checks
 
-Before the compiler sees model-written code, `src/backends/c/c_backend.cpp` scans it. These checks keep generated code inside the contract. They are not a security boundary; [security.md](security.md) describes that.
+Before the compiler sees model-written code, `src/backends/c/c_backend.c` scans it. These checks keep generated code inside the contract. They are not a security boundary; [security.md](security.md) describes that.
 
 | Rule | Detail |
 | --- | --- |
@@ -93,48 +98,102 @@ Before the compiler sees model-written code, `src/backends/c/c_backend.cpp` scan
 | Step functions | Each required `seq_step_<n>` defined exactly once; none beyond the number of steps. |
 | Forbidden names | `system`, `popen`, `fork`, `vfork`, the `exec*` family, `posix_spawn*`, `socket`, `socketpair`, `dlopen`, `dlsym`, `syscall`, `ptrace`, `asm`, `__asm__`, `SEQ_NO_MAIN`. |
 | Forbidden calls | `connect`, `bind`, `listen`, `accept`, `clone`, `kill`, `signal`, `sigaction`. These common words are allowed as variable names. |
+| Not memory safe | `malloc`, `calloc`, `realloc`, `free`, `alloca`, `strcpy`, `strncpy`, `strcat`, `strncat`, `sprintf`, `vsprintf`, `gets`. Rejected wherever the name appears, with the bounded replacement named in the message. See "Memory safety" below. |
 | Structure | Braces must balance. No trigraphs, digraphs, or token pasting, which could hide a name from the scan. Line splices are joined before scanning. |
 | Size | At most 256 KiB, valid UTF-8. |
 
 Comments and string literals are skipped. A finding is reported with its line and sent to the model as a repair request.
 
+## Memory safety
+
+A generated program obeys the rules in [memory-model.md](memory-model.md), the
+same ones `seqc`'s own C obeys. What differs is who enforces them: review and
+the sanitizer presets for `seqc`, four automatic layers for generated code,
+because nobody reviews generated code.
+
+| Layer | Catches | Cannot catch |
+| --- | --- | --- |
+| The prompt | Nothing by itself. It tells the model what the other three will reject. | Anything |
+| The policy scan | A forbidden name: `malloc`, `calloc`, `realloc`, `free`, `alloca`, `strcpy`, `strncpy`, `strcat`, `strncat`, `sprintf`, `vsprintf`, `gets`. Each message names the bounded replacement. | Anything without a name to match on |
+| The hardened compile | A variable length array (`-Werror=vla`), a call to an undeclared function, a pointer-integer confusion, a constant index the compiler can see past the end | Anything that compiles cleanly |
+| The sanitizer acceptance run | A computed write past the end of an array, a use after free, signed overflow, and the rest of what ASan and UBSan see | A path the project's inputs do not reach; uninitialized reads, which need MemorySanitizer |
+
+Each layer is proven to be necessary rather than assumed to be: one defect is
+planted per layer in `tests/integration/memory_safety.sh`, and the test checks
+that the layers below it miss that one. A correct program still builds and
+publishes with all four on.
+
+The bounded primitives the policy points at:
+
+```c
+char storage[256];
+seq_buf line;
+if (seq_buf_init(&line, storage, sizeof(storage)) != 0) {
+  return seq_fail(ctx, "no room");
+}
+seq_buf_append(&line, "total=");
+seq_buf_appendf(&line, "%ld", total);
+if (line.truncated) {
+  return seq_fail(ctx, "the line does not fit");
+}
+printf("%s\n", seq_buf_str(&line));
+
+long values[8];
+SEQ_AT(values, index, 8) = 1;   /* bounds-checked; aborts rather than
+                                 * reading past the end */
+```
+
+`seq_buf` never allocates and never truncates silently: `truncated` latches, so
+a step checks it once rather than after every append. `SEQ_AT` aborts on an
+out-of-range index, which is the one place a generated program may end abruptly;
+the run sandbox permits a process to signal itself precisely so that it can.
+
 ## Generated tests
 
-Every accepted build has `output/temp/test/<name>_test.cc` and a test binary built from it.
+Every accepted build has `output/temp/test/<name>_test.c` and a test binary
+built from it. The harness is the project's own, in `seq_test.h`; Google Test
+was retired in M10 because this project permits no C++ anywhere
+([decisions.md](decisions.md)).
 
-```cpp
-// ---- Compiler-owned prelude ----
-#include <gtest/gtest.h>
-#include <cmath>     // cstdio cstdlib cstring fstream sstream string vector
+```c
+/* ---- Compiler-owned prelude ---- */
+#include "seq_test.h"
+#include <ctype.h>   /* the same standard headers the program gets */
 
-extern "C" {
-#include "seq_runtime.h"
 int seq_step_1(seq_ctx *ctx);
-}
 
-// ---- Test cases (model-written) ----
-TEST(Hello, StepSucceeds) {
+/* ---- Test cases (model-written) ---- */
+SEQ_TEST(Hello, StepSucceeds) {
   seq_ctx ctx;
   seq_ctx_init(&ctx);
-  EXPECT_EQ(0, seq_step_1(&ctx));
+  SEQ_EXPECT_EQ(0, seq_step_1(&ctx));
 }
+
+/* ---- Compiler-owned driver ---- */
+int main(void) { return seq_test_run_all(); }
 ```
 
 ```sh
 gcc -std=c17 -O3 -DSEQ_NO_MAIN -I<home>/include -c <name>.c -o <name>.o
-g++ -std=c++17 -I<home>/include <name>_test.cc <name>.o -o <name>_test.bin \
-    -static -L<home>/lib -lseqrt -lgtest_main -lgtest -lpthread -lm
+gcc -std=c17 -O1 -I<home>/include <name>_test.c <name>.o -o <name>_test.bin \
+    -static -L<home>/lib -lseqrt -lm
 ```
 
+Assertions: `SEQ_EXPECT_TRUE` / `SEQ_ASSERT_TRUE`, `SEQ_EXPECT_FALSE` /
+`SEQ_ASSERT_FALSE`, `SEQ_EXPECT_EQ` / `SEQ_ASSERT_EQ`, `SEQ_EXPECT_NE`,
+`SEQ_EXPECT_STREQ` / `SEQ_ASSERT_STREQ`, `SEQ_EXPECT_NEAR`. `EXPECT` records a
+failure and continues; `ASSERT` records it and leaves the case. Files a step
+wrote are read with `seq_test_read_file` or counted with
+`seq_test_count_lines`, both bounded and both returning -1 for a missing file.
+
 - The cases are written in a separate inference call that sees the workflow, the plan, and the accepted step functions.
-- The same hygiene checks apply, with C++ headers and `gtest/gtest.h` on the allowlist. Death tests are rejected: they need to start a process, which the sandbox denies.
+- There is no death-test form and no exact floating-point comparison. The first would need to start a process, which the sandbox denies; the second is almost always a mistake. Under Google Test the death-test macros had to be rejected by name, which only worked because they were spelled recognizably.
+- The memory-safety policy applies to a generated test, because it is C. Under Google Test the test file escaped it entirely.
 - A test file that does not compile goes through bounded repair with its own attempt count. A build with no compiled test file is not accepted.
 - The test binary is untrusted. It runs under the same isolation and limits as the workflow executable, in its own staging directory, before the workflow runs.
 - Results per case are shown and recorded in `build.json`. A failing case does not block execution: a model-written test of model-written code can be wrong in either direction. A test binary that crashes is recorded as such.
 - On a cache hit the test file and its recorded results are reused. Nothing is inferred or run.
-- Google Test is never linked into the workflow executable.
-
-`-lgtest_main` comes before `-lgtest` because static archives resolve left to right.
+- The harness prints Google Test's console format in the parts the supervisor parses. That is a contract with `src/execution/execution.c`, not an accident: retiring Google Test should not also mean rewriting the supervisor's parser.
 
 ## Building generated code by hand
 

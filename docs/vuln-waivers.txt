@@ -1,0 +1,29 @@
+# Accepted findings for scripts/vuln-scan.sh.
+#
+# A waiver suppresses one CVE on one component. It never changes the gate:
+# scripts/vuln-scan.sh --no-waivers shows the unsuppressed result, and that is
+# the form to look at when reviewing this file.
+#
+# Every line needs an expiry. A waiver that has passed its expiry gates again
+# and says so, which is the only reason this file is safe to keep: nothing here
+# can quietly become permanent. A waiver that matches nothing is reported as
+# stale so it gets deleted rather than inherited.
+#
+# Fields, separated by a vertical bar:
+#
+#   component | CVE | expires (YYYY-MM-DD) | evidence
+#
+# Evidence means a checkable fact, not an opinion. "Low risk here" is not
+# evidence. A distribution changelog that names the CVE is.
+#
+# The three below are the same case: OSV records the upstream version an
+# advisory was fixed in, Ubuntu backports the fix and keeps the upstream
+# version string, so matching on 2.39 or 8.5.0 reports a fix that is already
+# installed. Each was checked against the changelog of the installed package.
+#
+# The expiry is the next Ubuntu LTS point release, by which time the base image
+# this was measured on will have moved and the evidence has to be taken again.
+
+glibc | CVE-2024-2961 | 2027-04-30 | iconv ISO-2022-CN-EXT overflow, fixed in the distribution package glibc 2.39-0ubuntu8.1 per its changelog; the measured host has 2.39-0ubuntu8.14
+curl | CVE-2024-2398 | 2027-04-30 | HTTP/2 push header leak, fixed in the distribution package curl 8.5.0-2ubuntu10.1 per its changelog; the measured host has 8.5.0-2ubuntu10.18
+curl | CVE-2024-7264 | 2027-04-30 | ASN.1 date parser read past the end, fixed in the distribution package curl 8.5.0-2ubuntu10.2 per its changelog; the measured host has 8.5.0-2ubuntu10.18

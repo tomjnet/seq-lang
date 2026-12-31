@@ -46,7 +46,17 @@ int seq_step_2(seq_ctx *ctx) {
         return seq_fail(ctx, "too many companies");
       }
       index = total_count++;
-      strcpy(totals[index].name, name);
+      /* seq_buf, not strcpy: the memory-safety policy rejects strcpy, and a
+       * bounded append over the struct's own storage is what it points at. */
+      {
+        seq_buf field;
+        if (seq_buf_init(&field, totals[index].name,
+                         sizeof(totals[index].name)) != 0 ||
+            seq_buf_append(&field, name) != 0) {
+          fclose(in);
+          return seq_fail(ctx, "company name does not fit");
+        }
+      }
       totals[index].total = 0.0;
     }
     totals[index].total += quantity * price;

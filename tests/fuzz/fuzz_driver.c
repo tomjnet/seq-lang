@@ -97,6 +97,55 @@ static const CorpusEntry kCorpus[] = {
     ENTRY("\xC3\xA9\xC3"),
     ENTRY("dir/\xED\xA0\x80/file"),
     ENTRY("\xF0\x9F\x92\xA9/ok"),
+    /* JSON, for fuzz_json: the shapes a model response takes, and the ones a
+     * depth or escape bug hides in. */
+    ENTRY("{}"),
+    ENTRY("[]"),
+    ENTRY("null"),
+    ENTRY("{\"a\":1}"),
+    ENTRY("{\"a\":[1,2,{\"b\":null}]}"),
+    ENTRY("\"\\u0041\\u00e9\\ud83d\\udca9\""),
+    ENTRY("\"\\ud800\""),
+    ENTRY("\"\\u0000\""),
+    ENTRY("[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]"),
+    ENTRY("{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}"),
+    ENTRY("1e400"),
+    ENTRY("-0.0"),
+    ENTRY("{\"a\":1,\"a\":2}"),
+    /* Seq source, for fuzz_source: a workflow that must validate, and the
+     * mistakes around it. A corpus entry that parses is as important as one
+     * that does not, since properties 5 and 6 only apply when it does. */
+    ENTRY("model(\"https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct\")\n"
+          "backend.C()\n"
+          "name = \"w\"\n"
+          "step {\n"
+          "  ask(\"do something\")\n"
+          "}\n"),
+    ENTRY("model(\"x\")\nbackend.C()\nname = \"w\"\nstep { ask(\"a\") }\n"),
+    ENTRY("name = \"w\"\n"),
+    ENTRY("step {\n"),
+    ENTRY("step { ask(\"unterminated\n"),
+    ENTRY("name = \"\xED\xA0\x80\"\n"),
+    ENTRY("\xEF\xBB\xBFname = \"w\"\r\n"),
+    ENTRY("# comment only\n"),
+    ENTRY("backend.Rust()\n"),
+    ENTRY("ask(\"outside a step\")\n"),
+    /* Settings, for fuzz_config: the TOML subset and the ways a value can be
+     * written that the subset does not accept. */
+    ENTRY("[limits]\ncpu_seconds = 30\n"),
+    ENTRY("[model]\nendpoint = \"http://127.0.0.1:8080\"\n"),
+    ENTRY("[build]\nsanitize_acceptance = true\n"),
+    ENTRY("key = \"no section\"\n"),
+    ENTRY("[a]\n[b]\nk = 1\n"),
+    ENTRY("[a]\nk = \"unterminated\n"),
+    ENTRY("[a]\nk = 'single'\n"),
+    ENTRY("[a]\nk = \"a\\\"b\"\n"),
+    ENTRY("[a.b]\nk = 1\n"),
+    ENTRY("[a]\nk=1\nk=2\n"),
+    ENTRY("[\n"),
+    ENTRY("[]\nk = 1\n"),
+    ENTRY("[a]\n = 1\n"),
+    ENTRY("[a]\nk = \n"),
 };
 
 #undef ENTRY

@@ -4,7 +4,7 @@
 
 project hello hello
 script hello --plan "$W/hello/plan.json" --generate "$W/hello/steps.c" \
-  --test "$W/hello/tests.cc"
+  --test "$W/hello/tests.c"
 
 seqc src/main.seq
 expect_status 0
@@ -24,7 +24,7 @@ expect_out "Results: none"
 expect_model_calls "plan generate test"
 
 # Every accepted build has all five artifacts.
-for file in hello.c hello.s hello.bin test/hello_test.cc test/hello_test.bin; do
+for file in hello.c hello.s hello.bin test/hello_test.c test/hello_test.bin; do
   expect_file "output/temp/$file"
 done
 [ -x output/temp/hello.bin ] || fail "hello.bin is not executable"
@@ -37,7 +37,8 @@ grep -q '#include "seq_runtime.h"' output/temp/hello.c || fail "no prelude"
 grep -q 'int seq_step_1(seq_ctx \*ctx) {' output/temp/hello.c || fail "no step"
 grep -q '#ifndef SEQ_NO_MAIN' output/temp/hello.c || fail "main is not guarded"
 grep -q 'seq_step_1' output/temp/hello.s || fail "assembly lacks the step"
-grep -q 'extern "C"' output/temp/test/hello_test.cc || fail "no test prelude"
+grep -q '#include "seq_test.h"' output/temp/test/hello_test.c ||
+  fail "no test prelude"
 
 # The build manifest records provenance.
 B=output/temp/build.json

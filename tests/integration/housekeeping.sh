@@ -5,7 +5,7 @@
 project files files
 echo "input" >input/data.txt
 script files --plan "$W/files/plan.json" --generate "$W/files/steps.c" \
-  --test "$W/files/tests.cc"
+  --test "$W/files/tests.c"
 
 # --- Templates are byte-identical copies of the single source in docs/. ------
 cmp -s output/temp/.gitignore "$SEQ_SOURCE_DIR/docs/gitignore.template" ||
@@ -67,7 +67,7 @@ expect_model_calls ""
 
 seqc clean --all
 expect_status 0
-for file in files.c files.s files.bin build.json test/files_test.cc \
+for file in files.c files.s files.bin build.json test/files_test.c \
   test/files_test.bin runs; do
   expect_no_file "output/temp/$file"
 done

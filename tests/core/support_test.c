@@ -255,6 +255,11 @@ static void test_json(SeqArena *arena) {
   expect_json_error(arena, "+1", "leading plus");
   expect_json_error(arena, "NaN", "NaN");
   expect_json_error(arena, "Infinity", "Infinity");
+  /* A magnitude that overflows a double would be written back as "inf", which
+   * this parser rejects, so a manifest holding one could not be re-read.
+   * Found in M12 by the round-trip property in tests/fuzz/fuzz_json.c. */
+  expect_json_error(arena, "1e400", "overflows to infinity");
+  expect_json_error(arena, "-1e400", "underflows to minus infinity");
   expect_json_error(arena, "nul", "truncated literal");
   expect_json_error(arena, "true false", "trailing content");
   expect_json_error(arena, "// comment\n1", "comment");
@@ -427,6 +432,11 @@ static void test_config(SeqArena *arena) {
       "[a]\nk = \"x\" junk\n",
       "[a]\nk = notanumber\n",
       "[a]\nk = 1.5\n",           /* the subset has no floats */
+      /* Not valid UTF-8: an unpaired surrogate in a quoted value. A setting
+       * reaches diagnostics and the build manifest, and a manifest is JSON,
+       * which has to be UTF-8. Found in M12 by tests/fuzz/fuzz_config.c. */
+      "[a]\nk = \"\xED\xA0\x80\"\n",
+      "[\xFF]\nk = 1\n",
   };
   for (size_t i = 0u; i < SEQ_ARRAY_COUNT(bad); ++i) {
     error = SEQ_STR_EMPTY;

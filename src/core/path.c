@@ -2,13 +2,20 @@
  * AT_SYMLINK_NOFOLLOW are POSIX.1-2008, not ISO C. The C targets are built
  * with C_EXTENSIONS OFF, which means -std=c2x rather than -std=gnu2x, so
  * glibc exposes nothing beyond ISO unless asked. This must precede every
- * include. */
-#define _POSIX_C_SOURCE 200809L
+ * include.
+ *
+ * _XOPEN_SOURCE 700 rather than _POSIX_C_SOURCE 200809L alone, which it
+ * subsumes: glibc declares `realpath` under the XSI extension, not under plain
+ * POSIX. Still no _GNU_SOURCE, so nothing non-standard is in reach. */
+#define _XOPEN_SOURCE 700
 
 #include "core/path.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -374,4 +381,268 @@ SeqStatus seq_path_kind_at(SeqDir dir, SeqStr relative, SeqArena *arena,
     *out = kSeqFileOther;
   }
   return kSeqOk;
+}
+
+/* --- Listing and removal -------------------------------------------------- */
+
+SEQ_VEC_CHECK_LAYOUT(SeqDirEntryVec);
+
+static int compare_entries(const void *a, const void *b) {
+  const SeqDirEntry *const left = a;
+  const SeqDirEntry *const right = b;
+  return seq_str_compare(left->name, right->name);
+}
+
+static SeqFileKind kind_of_mode(mode_t mode) {
+  if (S_ISREG(mode)) {
+    return kSeqFileRegular;
+  }
+  if (S_ISDIR(mode)) {
+    return kSeqFileDirectory;
+  }
+  return kSeqFileOther;
+}
+
+SeqStatus seq_dir_list(SeqDir dir, SeqArena *arena, SeqDirEntryVec *out) {
+  SEQ_REQUIRE(arena != nullptr);
+  SEQ_REQUIRE(out != nullptr);
+  SEQ_REQUIRE(seq_dir_is_open(dir));
+
+  SEQ_TRY(seq_vec_init(out, arena, 16u));
+
+  /* fdopendir takes ownership of the descriptor it is given, and the caller
+   * still owns `dir`, so it gets a duplicate. */
+  const int fd = dup(dir.fd);
+  if (fd < 0) {
+    return kSeqErrIo;
+  }
+  DIR *const handle = fdopendir(fd);
+  if (handle == nullptr) {
+    (void)close(fd);
+    return kSeqErrIo;
+  }
+
+  SeqStatus status = kSeqOk;
+  while (status == kSeqOk) {
+    errno = 0;
+    const struct dirent *const entry = readdir(handle);
+    if (entry == nullptr) {
+      /* readdir reports both "end of directory" and a real failure by
+       * returning null, so errno is the only way to tell them apart, and it
+       * has to be cleared before the call. */
+      if (errno != 0) {
+        status = kSeqErrIo;
+      }
+      break;
+    }
+    const SeqStr name = seq_str_from_cstr(entry->d_name);
+    if (seq_str_eq(name, SEQ_STR_LIT(".")) ||
+        seq_str_eq(name, SEQ_STR_LIT(".."))) {
+      continue;
+    }
+
+    /* d_type would save a syscall but is not POSIX and reads DT_UNKNOWN on
+     * several filesystems, so the kind always comes from fstatat. */
+    struct stat info;
+    if (fstatat(dirfd(handle), entry->d_name, &info, AT_SYMLINK_NOFOLLOW) !=
+        0) {
+      /* An entry that vanished between readdir and fstatat is simply not
+       * there, which is the same answer as never having been listed. */
+      if (errno == ENOENT) {
+        continue;
+      }
+      status = errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+      break;
+    }
+
+    SeqDirEntry *slot = nullptr;
+    status = SEQ_VEC_PUSH(out, &slot);
+    if (status != kSeqOk) {
+      break;
+    }
+    status = seq_str_dup(arena, name, &slot->name);
+    if (status != kSeqOk) {
+      break;
+    }
+    slot->kind = kind_of_mode(info.st_mode);
+  }
+  (void)closedir(handle);
+  if (status != kSeqOk) {
+    return status;
+  }
+
+  if (out->len > 1u) {
+    qsort(out->items, out->len, sizeof(*out->items), compare_entries);
+  }
+  return kSeqOk;
+}
+
+/* Removes everything below `dir` and then `dir` itself is left to the caller:
+ * this recurses on an open descriptor so that no component is re-resolved. */
+static SeqStatus remove_children(SeqDir dir, SeqArena *arena) {
+  SeqDirEntryVec entries;
+  SEQ_TRY(seq_dir_list(dir, arena, &entries));
+
+  for (size_t i = 0u; i < entries.len; ++i) {
+    const SeqDirEntry *const entry = SEQ_VEC_AT(&entries, i);
+    const char *name = nullptr;
+    SEQ_TRY(seq_str_to_cstr(arena, entry->name, &name));
+
+    if (entry->kind == kSeqFileDirectory) {
+      SeqDir child;
+      const SeqStatus opened = seq_dir_open_at(dir, entry->name, arena, &child);
+      if (opened == kSeqErrNotFound) {
+        continue;
+      }
+      if (opened != kSeqOk) {
+        return opened;
+      }
+      const SeqStatus cleared = remove_children(child, arena);
+      seq_dir_close(&child);
+      SEQ_TRY(cleared);
+      if (unlinkat(dir.fd, name, AT_REMOVEDIR) != 0 && errno != ENOENT) {
+        return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+      }
+      continue;
+    }
+    if (unlinkat(dir.fd, name, 0) != 0 && errno != ENOENT) {
+      return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+    }
+  }
+  return kSeqOk;
+}
+
+SeqStatus seq_dir_remove_all(SeqDir dir, SeqStr relative, SeqArena *arena) {
+  SEQ_REQUIRE(arena != nullptr);
+  SEQ_REQUIRE(seq_dir_is_open(dir));
+
+  if (seq_path_check_relative(relative) != kSeqPathOk) {
+    return kSeqErrDenied;
+  }
+
+  SeqFileKind kind = kSeqFileMissing;
+  SEQ_TRY(seq_path_kind_at(dir, relative, arena, &kind));
+  if (kind == kSeqFileMissing) {
+    return kSeqOk;
+  }
+
+  const char *name = nullptr;
+  SEQ_TRY(seq_str_to_cstr(arena, relative, &name));
+
+  /* kSeqFileOther covers a symlink, which is unlinked rather than followed. */
+  if (kind != kSeqFileDirectory) {
+    if (unlinkat(dir.fd, name, 0) != 0 && errno != ENOENT) {
+      return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+    }
+    return kSeqOk;
+  }
+
+  SeqDir target;
+  const SeqStatus opened = seq_dir_open_at(dir, relative, arena, &target);
+  if (opened == kSeqErrNotFound) {
+    return kSeqOk;
+  }
+  SEQ_TRY(opened);
+  const SeqStatus cleared = remove_children(target, arena);
+  seq_dir_close(&target);
+  SEQ_TRY(cleared);
+
+  if (unlinkat(dir.fd, name, AT_REMOVEDIR) != 0 && errno != ENOENT) {
+    return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+  }
+  return kSeqOk;
+}
+
+SeqStatus seq_dir_rename(SeqDir from_dir, SeqStr from, SeqDir to_dir,
+                         SeqStr to, SeqArena *arena) {
+  SEQ_REQUIRE(arena != nullptr);
+  SEQ_REQUIRE(seq_dir_is_open(from_dir));
+  SEQ_REQUIRE(seq_dir_is_open(to_dir));
+
+  if (seq_path_check_relative(from) != kSeqPathOk ||
+      seq_path_check_relative(to) != kSeqPathOk) {
+    return kSeqErrDenied;
+  }
+  const char *from_text = nullptr;
+  const char *to_text = nullptr;
+  SEQ_TRY(seq_str_to_cstr(arena, from, &from_text));
+  SEQ_TRY(seq_str_to_cstr(arena, to, &to_text));
+
+  if (renameat(from_dir.fd, from_text, to_dir.fd, to_text) != 0) {
+    if (errno == ENOENT) {
+      return kSeqErrNotFound;
+    }
+    if (errno == EXDEV) {
+      /* Reported as denied rather than retried as a copy: a cross-device
+       * rename means the two directories are not where the caller believed,
+       * and copying would lose the atomicity the caller asked for. */
+      return kSeqErrDenied;
+    }
+    return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+  }
+  return kSeqOk;
+}
+
+SeqStatus seq_dir_remove_file(SeqDir dir, SeqStr relative, SeqArena *arena) {
+  SEQ_REQUIRE(arena != nullptr);
+  SEQ_REQUIRE(seq_dir_is_open(dir));
+
+  if (seq_path_check_relative(relative) != kSeqPathOk) {
+    return kSeqErrDenied;
+  }
+  const char *name = nullptr;
+  SEQ_TRY(seq_str_to_cstr(arena, relative, &name));
+  if (unlinkat(dir.fd, name, 0) != 0 && errno != ENOENT) {
+    if (errno == EISDIR) {
+      return kSeqErrInvalidArgument;
+    }
+    return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+  }
+  return kSeqOk;
+}
+
+/* --- Making a path absolute ----------------------------------------------- */
+
+SeqStatus seq_path_absolute(SeqArena *arena, SeqStr path, SeqStr *out) {
+  SEQ_REQUIRE(arena != nullptr);
+  SEQ_REQUIRE(out != nullptr);
+
+  *out = SEQ_STR_EMPTY;
+  if (seq_path_is_absolute(path)) {
+    return seq_path_normalize(arena, path, out);
+  }
+
+  char cwd[SEQ_PATH_MAX];
+  if (getcwd(cwd, sizeof(cwd)) == nullptr) {
+    return kSeqErrIo;
+  }
+  SeqStrBuf buf;
+  SEQ_TRY(seq_strbuf_init(&buf, arena, SEQ_PATH_MAX));
+  SEQ_TRY(seq_strbuf_append_cstr(&buf, cwd));
+  if (path.len != 0u) {
+    SEQ_TRY(seq_strbuf_push(&buf, '/'));
+    SEQ_TRY(seq_strbuf_append(&buf, path));
+  }
+  return seq_path_normalize(arena, seq_strbuf_str(&buf), out);
+}
+
+SeqStatus seq_path_canonical(SeqArena *arena, SeqStr path, SeqStr *out) {
+  SEQ_REQUIRE(arena != nullptr);
+  SEQ_REQUIRE(out != nullptr);
+
+  *out = SEQ_STR_EMPTY;
+  const char *text = nullptr;
+  SEQ_TRY(seq_str_to_cstr(arena, path, &text));
+
+  /* The two-argument form with a caller-supplied buffer, not the glibc
+   * extension that mallocs one: src/core/ is where the C allocator lives, and
+   * realpath's buffer would be a second owner of heap memory inside it. */
+  char resolved[SEQ_PATH_MAX];
+  if (realpath(text, resolved) == nullptr) {
+    if (errno == ENOENT || errno == ENOTDIR) {
+      return kSeqErrNotFound;
+    }
+    return errno == EACCES || errno == EPERM ? kSeqErrDenied : kSeqErrIo;
+  }
+  return seq_str_dup(arena, seq_str_from_cstr(resolved), out);
 }

@@ -34,14 +34,14 @@ for a compiler that runs once per build.
 
 | Concept | Rust | Blood | This project |
 | --- | --- | --- | --- |
-| Region allocation | `bumpalo::Bump` | `provide { std.mem.Arena }` | `seq_arena` |
-| Borrowed slice | `&[T]`, `&str` | `[T]`, `view T` | `seq_span`, `seq_str` |
-| Trapping index | `v[i]` panics | `v[i]` traps | `seq_span_at` aborts |
-| Checked index | `.get(i)` | `.get_view(i)` | `seq_span_try_at` |
-| Owned growable | `Vec<T>`, `String` | `Vec<T>`, `Bytes` | `seq_vec(T)`, `seq_strbuf` |
+| Region allocation | `bumpalo::Bump` | `provide { std.mem.Arena }` | `SeqArena` |
+| Borrowed slice | `&[T]`, `&str` | `[T]`, `view T` | `SeqStr` |
+| Trapping index | `v[i]` panics | `v[i]` traps | `seq_str_at` and `SEQ_VEC_AT` abort |
+| Checked index | `.get(i)` | `.get_view(i)` | `seq_str_try_at`, `SEQ_VEC_TRY_AT` |
+| Owned growable | `Vec<T>`, `String` | `Vec<T>`, `Bytes` | `SEQ_VEC_DECLARE`, `SeqStrBuf` |
 | Error propagation | `?` | `f()?` | `SEQ_TRY(...)` |
-| Fallible result | `Result<T, E>` | `fails { E }` | `seq_status` + out-param |
-| Optional value | `Option<T>` | `Option<T>` | `seq_opt_*` |
+| Fallible result | `Result<T, E>` | `fails { E }` | `SeqStatus` + out-param |
+| Optional value | `Option<T>` | `Option<T>` | `SeqStatus` plus an out-parameter |
 | Move | `move`, non-`Copy` | `move x` | `SEQ_MOVE(x)` |
 | Exclusive borrow | `&mut T` | `mut x` | `SEQ_MUT` annotation |
 | Shared borrow | `&T` | bare borrow | `SEQ_BORROWED` annotation |
@@ -78,7 +78,7 @@ generation attempt leaves nothing behind.
 
 ### 2. Slices, not pointers
 
-A `seq_str` is `{const uint8_t *ptr; size_t len;}`. It is **not** NUL-terminated
+A `SeqStr` is `{const uint8_t *ptr; size_t len;}`. It is **not** NUL-terminated
 unless a function's comment says so. Passing one to a `%s` format or to
 `strlen` is a bug.
 
@@ -90,14 +90,14 @@ seq_status seq_lexer_init(SEQ_MUT seq_lexer *lx, seq_str source);
 int seq_lexer_init(seq_lexer *lx, const char *source);
 ```
 
-Use `seq_str_at` / `seq_span_at` when an out-of-range index is a programmer
-error - they abort, like Blood's trapping `v[i]`. Use `seq_span_try_at` when the
+Use `seq_str_at` / `SEQ_VEC_AT` when an out-of-range index is a programmer
+error - they abort, like Blood's trapping `v[i]`. Use `seq_str_try_at`, `SEQ_VEC_TRY_AT` when the
 index comes from data, which in this project means almost always: model output,
 `.seq` source, JSON, and `input/` are all attacker-controlled.
 
 ### 3. Errors
 
-Every fallible function returns `seq_status`, marked `SEQ_MUST_USE`, with the
+Every fallible function returns `SeqStatus`, marked `SEQ_NODISCARD`, with the
 result in an out-parameter. Propagate with `SEQ_TRY`:
 
 ```c
@@ -116,7 +116,7 @@ ASVS V16):
 
 | Situation | Mechanism |
 | --- | --- |
-| Bad input, I/O failure, a limit reached - anything a correct program can meet at run time | `seq_status`, reported to the user with a diagnostic |
+| Bad input, I/O failure, a limit reached - anything a correct program can meet at run time | `SeqStatus`, reported to the user with a diagnostic |
 | A violated invariant in `seqc`'s own logic | `SEQ_ASSERT` (debug builds) |
 | A violated invariant that must still be caught in release, e.g. a bounds check | `SEQ_CHECK` (always on, aborts) |
 
@@ -144,7 +144,7 @@ exactly once.
 ### 5. Arithmetic
 
 Every size computation that can overflow goes through `core/checked.h`:
-`seq_checked_add`, `seq_checked_mul`, `seq_checked_narrow`. `-fwrapv` is on, so
+`seq_checked_add`, `seq_checked_mul`, `seq_checked_to_int`. `-fwrapv` is on, so
 signed overflow is defined rather than UB, and `-Wconversion`
 `-Wsign-conversion` make implicit narrowing a build error.
 
@@ -161,7 +161,34 @@ check and the use. This is the OWASP Path Traversal cheat sheet and ASVS V5
 applied; the logic comes from the existing `IsSafeRelativePath`
 (`src/support/util.hpp:61` in the C++ tree).
 
-### 7. No reference counting
+### 7. Collections
+
+| Need | Use |
+| --- | --- |
+| A growable array of a known element type | `SEQ_VEC_DECLARE`, arena-backed |
+| Text built up piece by piece | `SeqStrBuf` |
+| A keyed lookup built at run time | `SEQ_MAP_DECLARE`, insertion-ordered |
+| Set membership built at run time | `SeqStrSet`, the same implementation with a valueless payload |
+| **A fixed table known at compile time** | **a sorted `static const SeqStr[]` and `seq_str_sorted_contains`** |
+
+That last row is a real decision, not a detail. The five header allowlists and
+forbidden-name tables in the C backend are fixed at compile time, and building
+a hash map for them at startup would allocate, construct, and then answer
+questions a binary search over rodata answers for free. This is the pattern the
+Google C++ guide recommends for static collections, and it is why those tables
+do not use `map.h`. `seq_str_sorted_is_ordered` checks the sortedness the
+search relies on, so a hand-maintained list that falls out of order fails a
+test rather than silently missing entries.
+
+Note that a static table needs `SEQ_STR_INIT`, not `SEQ_STR_LIT`: the latter is
+a compound literal, which is not a constant expression and so cannot initialize
+anything with static storage duration.
+
+Map iteration is in insertion order, always. Manifests and diagnostics have to
+be byte-for-byte reproducible because the build cache key depends on them, and
+hash order would make the output depend on the hash function.
+
+### 8. No reference counting
 
 There is no `Rc`, no `Arc`, no `shared_ptr`, and nothing resembling them. A
 value's lifetime is its arena's lifetime. If a value must outlive its arena, copy

@@ -52,6 +52,15 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
   target_compile_options(seq_core_test PRIVATE -Wno-clobbered)
 endif()
 
+add_executable(seq_sha256_test core/sha256_test.c)
+target_link_libraries(seq_sha256_test PRIVATE seq_core)
+# Writes its one fixture file into the binary directory, which always exists,
+# so this needs no setup fixture and cannot be ordered before one.
+add_test(NAME support.sha256
+  COMMAND seq_sha256_test "${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(support.sha256 PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
 # --- Fuzz targets -------------------------------------------------------------
 # Each target is an LLVMFuzzerTestOneInput function asserting properties that
 # hold for every input. It is built two ways.

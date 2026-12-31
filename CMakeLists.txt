@@ -206,6 +206,26 @@ else()
   list(APPEND seq_core_sources src/support/process_stub.cpp)
 endif()
 
+# The safe-C substrate. Everything ported from C++ is built on this, and it is
+# the only part of src/ allowed to call the C allocator. Built with the strict
+# C warning set rather than the looser C++ one.
+add_library(seq_core STATIC
+  src/core/arena.c
+  src/core/io.c
+  src/core/map.c
+  src/core/panic.c
+  src/core/path.c
+  src/core/result.c
+  src/core/str.c
+  src/core/vec.c
+  src/support/config.c
+  src/support/diagnostics.c
+  src/support/json.c
+  src/support/sha256.c
+  src/support/util.c)
+target_link_libraries(seq_core PUBLIC seq_c_options PRIVATE seq_hardening)
+set_target_properties(seq_core PROPERTIES C_EXTENSIONS OFF)
+
 add_library(seqcore STATIC ${seq_core_sources})
 target_link_libraries(seqcore PUBLIC seq_options PRIVATE seq_hardening)
 

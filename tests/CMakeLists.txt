@@ -40,6 +40,95 @@ add_test(NAME core.compat COMMAND seq_compat_test)
 set_tests_properties(core.compat PROPERTIES
   PASS_REGULAR_EXPRESSION "all checks passed")
 
+add_executable(seq_core_test core/core_test.c)
+target_link_libraries(seq_core_test PRIVATE seq_core)
+# The trapping accessors abort by design, so asserting that they trap needs a
+# panic hook that longjmps out. GCC then warns that locals live across the
+# setjmp might be clobbered. The only state read after the jump is a global,
+# so the warning does not apply here; it is disabled for this target alone
+# rather than project-wide.
+# -Wclobbered is GCC-only; Clang rejects the flag outright under -Werror.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(seq_core_test PRIVATE -Wno-clobbered)
+endif()
+
+add_executable(seq_sha256_test core/sha256_test.c)
+target_link_libraries(seq_sha256_test PRIVATE seq_core)
+# Writes its one fixture file into the binary directory, which always exists,
+# so this needs no setup fixture and cannot be ordered before one.
+add_test(NAME support.sha256
+  COMMAND seq_sha256_test "${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(support.sha256 PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+add_executable(seq_support_test core/support_test.c)
+target_link_libraries(seq_support_test PRIVATE seq_core)
+add_test(NAME support.layer COMMAND seq_support_test)
+set_tests_properties(support.layer PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+# --- Fuzz targets -------------------------------------------------------------
+# Each target is an LLVMFuzzerTestOneInput function asserting properties that
+# hold for every input. It is built two ways.
+#
+#   seq_fuzzcheck_*  always, driven over a fixed corpus plus every one- and
+#                    two-byte input, and registered with ctest. libFuzzer
+#                    supplies inputs, not properties, so the properties are
+#                    worth checking on every build. This also keeps them
+#                    checked on machines without Clang's sanitizer runtime,
+#                    which is not installed by default.
+#
+#   seq_fuzz_*       in the fuzz preset only, linked against libFuzzer for
+#                    actual input generation. Not registered with ctest: a
+#                    fuzz run has a time budget rather than an end.
+#
+# Both read the same entry point, so a crash file from the second replays
+# through the first.
+
+set(seq_fuzz_targets utf8 path json)
+
+foreach(fuzz_target ${seq_fuzz_targets})
+  add_executable(seq_fuzzcheck_${fuzz_target}
+    fuzz/fuzz_${fuzz_target}.c
+    fuzz/fuzz_driver.c)
+  target_link_libraries(seq_fuzzcheck_${fuzz_target} PRIVATE seq_core)
+  add_test(NAME fuzz.${fuzz_target} COMMAND seq_fuzzcheck_${fuzz_target})
+  set_tests_properties(fuzz.${fuzz_target} PROPERTIES
+    PASS_REGULAR_EXPRESSION "all properties held")
+endforeach()
+
+if(SEQ_FUZZ)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR
+      "SEQ_FUZZ needs Clang for libFuzzer; got ${CMAKE_C_COMPILER_ID}. "
+      "Use the fuzz preset, which selects it.")
+  endif()
+  foreach(fuzz_target ${seq_fuzz_targets})
+    add_executable(seq_fuzz_${fuzz_target} fuzz/fuzz_${fuzz_target}.c)
+    target_link_libraries(seq_fuzz_${fuzz_target} PRIVATE seq_core)
+    # Sanitizers are part of the point: libFuzzer finds the input, ASan and
+    # UBSan say what went wrong with it.
+    target_compile_options(seq_fuzz_${fuzz_target} PRIVATE
+      -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all)
+    target_link_options(seq_fuzz_${fuzz_target} PRIVATE
+      -fsanitize=fuzzer,address,undefined)
+  endforeach()
+endif()
+# The I/O tests need a writable directory. It is created fresh so a stale
+# sample file from an earlier run cannot make a failing test pass.
+set(seq_core_work "${CMAKE_CURRENT_BINARY_DIR}/core-work")
+add_test(NAME core.prepare
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${seq_core_work}")
+add_test(NAME core.prepare_mkdir
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${seq_core_work}")
+add_test(NAME core.substrate COMMAND seq_core_test "${seq_core_work}")
+set_tests_properties(core.prepare PROPERTIES FIXTURES_SETUP seq_core_dir)
+set_tests_properties(core.prepare_mkdir PROPERTIES
+  FIXTURES_SETUP seq_core_dir DEPENDS core.prepare)
+set_tests_properties(core.substrate PROPERTIES
+  FIXTURES_REQUIRED seq_core_dir
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
 # --- Unit tests ---------------------------------------------------------------
 
 add_executable(seq_unit_tests

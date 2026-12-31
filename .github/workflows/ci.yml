@@ -92,11 +92,15 @@ jobs:
             exit 1
           fi
 
+      # cppcheck has its own preprocessor and defines neither __STDC_VERSION__
+      # at a C23 value nor __GNUC__, so both guards in src/core/compat.h fire
+      # without these -D flags.
       - name: cppcheck
         run: |
           cppcheck --enable=warning,style,performance,portability \
-            --std=c17 --language=c --error-exitcode=1 \
+            --std=c23 --language=c --error-exitcode=1 \
             --inline-suppr --suppress=missingIncludeSystem \
+            -D__STDC_VERSION__=202311L -D__GNUC__=13 \
             -I runtime/include -I src -I include \
             runtime/src src/core
 

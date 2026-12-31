@@ -61,12 +61,13 @@
       "name": "fuzz",
       "displayName": "Clang with libFuzzer",
       "inherits": "base",
-      "description": "Fuzz targets are added in M2 onward. Clang is required: GCC has no libFuzzer.",
+      "description": "Clang is required: GCC has no libFuzzer. SEQ_SANITIZE is on so that seq_core itself is instrumented; without it libFuzzer would find inputs but ASan would see nothing inside the library under test.",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
         "SEQ_FUZZ": "ON",
+        "SEQ_SANITIZE": "ON",
         "SEQ_WERROR": "ON"
       }
     }

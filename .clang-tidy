@@ -26,6 +26,7 @@ Checks: >
   -readability-magic-numbers,
   -readability-function-cognitive-complexity,
   -misc-no-recursion,
+  -readability-uppercase-literal-suffix,
   -cert-dcl37-c,
   -cert-dcl51-cpp
 
@@ -44,6 +45,9 @@ Checks: >
 #   misc-no-recursion
 #       The parser and the JSON reader are recursive descent, with explicit
 #       depth limits instead.
+#   readability-uppercase-literal-suffix
+#       Wants 0U where this codebase consistently writes 0u. The Google C
+#       guide takes no position; consistency with the existing code wins.
 #   cert-dcl37-c, cert-dcl51-cpp
 #       Flag the reserved-looking SEQ_ names and the __builtin_* wrappers in
 #       src/core/compat.h, which are intentional and documented there.
@@ -112,10 +116,12 @@ CheckOptions:
 
   - key: readability-identifier-naming.MacroDefinitionCase
     value: UPPER_CASE
-  # The compat.h macros are already UPPER_CASE with the project prefix, but the
-  # builtin wrappers trip the reserved-identifier rule.
+  # Two exemptions. The compat.h macros are already UPPER_CASE with the project
+  # prefix but trip the reserved-identifier rule, and the function-like macros
+  # that only forward to a function, such as seq_vec_init, are deliberately
+  # lower case so that call sites read as the function calls they are.
   - key: readability-identifier-naming.MacroDefinitionIgnoredRegexp
-    value: '^(SEQ_|_SEQ).*$'
+    value: '^(SEQ_|seq_|_SEQ).*$'
 
   # The context plus what a function needs; beyond six an options struct reads
   # better.

@@ -1,14 +1,13 @@
 # Shared helpers for the integration tests. Sourced, not executed.
 #
 # Each test drives the real seqc binary. Model responses come from the
-# scripted fake adapter and generated tests are built against minigtest, so
-# the tests need no model, no network, and no installed Google Test.
+# scripted fake adapter, and generated tests are built against the project's
+# own C harness, so the tests need no model and no network.
 #
 # Environment, set by tests/CMakeLists.txt:
 #   SEQC                the seqc binary under test
 #   SEQ_FIXTURES        tests/fixtures
 #   SEQ_INTEGRATION     tests/integration
-#   SEQ_MINIGTEST_ROOT  prefix of the Google Test stand-in
 #   SEQ_SOURCE_DIR      repository root
 #   SEQ_WORK            scratch directory owned by this test
 #   PYTHON              python3
@@ -16,7 +15,7 @@
 set -u
 
 : "${SEQC:?}" "${SEQ_FIXTURES:?}" "${SEQ_INTEGRATION:?}" "${SEQ_WORK:?}"
-: "${SEQ_MINIGTEST_ROOT:?}" "${SEQ_SOURCE_DIR:?}"
+: "${SEQ_SOURCE_DIR:?}"
 PYTHON=${PYTHON:-python3}
 
 rm -rf "$SEQ_WORK"
@@ -34,15 +33,18 @@ done
 
 export SEQC_MODEL_ADAPTER=fake
 export SEQC_MODEL_FAKE_LOG="$SEQ_WORK/model-calls.log"
-# A test that sets SEQ_SYSTEM_GTEST=1 before sourcing this file builds
-# generated tests against the installed Google Test instead of the stand-in.
-if [ "${SEQ_SYSTEM_GTEST:-0}" != 1 ]; then
-  export SEQC_TOOLCHAIN_GTEST_ROOT="$SEQ_MINIGTEST_ROOT"
-fi
 
 OUT="$SEQ_WORK/stdout.txt"
 ERR="$SEQ_WORK/stderr.txt"
 STATUS=0
+
+# Read from the binary rather than written into each test. These are cache key
+# inputs and change when a prompt or the grammar changes, and a test that
+# hard-codes one turns a deliberate bump into four unrelated failures.
+SEQ_GRAMMAR_VERSION=$("$SEQC" --version | sed -n 's/^grammar version: //p')
+SEQ_PROMPT_VERSION=$("$SEQC" --version | sed -n 's/^prompt version: //p')
+: "${SEQ_GRAMMAR_VERSION:?seqc --version did not report a grammar version}"
+: "${SEQ_PROMPT_VERSION:?seqc --version did not report a prompt version}"
 
 fail() {
   echo "FAIL: $*" >&2

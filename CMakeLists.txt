@@ -1,24 +1,17 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(seq-lang
-  VERSION 0.1.0
+  VERSION 0.2.0
   DESCRIPTION "Seq workflow language and its compiler, seqc"
-  # CXX is here only for the C++ that has not been ported yet. No C++ belongs
-  # in this project; M12 removes the language entirely. Do not add a C++
-  # target. See docs/decisions.md, "C port gate".
-  LANGUAGES C CXX)
+  # C only. No C++ belongs anywhere in this project: not in src/, not in
+  # runtime/, not in tests/, not in a fixture. M10 removed the last of it.
+  # See docs/decisions.md, "No C++ anywhere".
+  LANGUAGES C)
 
 # Let clangd and clang-tidy see the real flags, including the C dialect and the
 # include paths. Without this a language server guesses C++ for a .h file and
 # reports the #error in src/core/compat.h as a real failure.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-# C++20, for the not-yet-ported files only.
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-# The project does not use C++20 modules; skip the per-file dependency scan.
-set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(SEQ_SANITIZE "Build seqc with address and undefined-behavior sanitizers" OFF)
 option(SEQ_UBSAN_ONLY "Build seqc with the undefined-behavior sanitizer only" OFF)
@@ -52,7 +45,10 @@ message(STATUS "Seq C dialect: ${SEQ_C_DIALECT_FLAG}")
 
 # Versions reported by `seqc --version` and recorded in seq.lock (docs/).
 set(SEQ_GRAMMAR_VERSION 1)
-set(SEQ_PROMPT_VERSION 1)
+# 2: the test prompt asks for seq_test.h cases, not Google Test ones. The
+# prompt version is a cache key input, so a build accepted under the old prompt
+# is not reused under the new one.
+set(SEQ_PROMPT_VERSION 2)
 
 set(SEQ_GIT_COMMIT "unknown")
 find_package(Git QUIET)
@@ -70,8 +66,8 @@ if(GIT_FOUND)
 endif()
 
 configure_file(
-  cmake/version.hpp.in
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/seq/version.hpp"
+  cmake/version.h.in
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/seq/version.h"
   @ONLY)
 
 # The build tree mirrors the install layout, so seqc runs from either:
@@ -90,19 +86,6 @@ else()
   message(STATUS
     "Seq targets Linux x86_64. On this platform seqc can scaffold, check, "
     "and clean projects, but cannot build or run them.")
-endif()
-
-# Compile settings shared by the compiler's own C++ targets.
-add_library(seq_options INTERFACE)
-target_include_directories(seq_options INTERFACE
-  "${CMAKE_CURRENT_BINARY_DIR}/generated"
-  "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  "${CMAKE_CURRENT_SOURCE_DIR}/src")
-if(MSVC)
-  target_compile_options(seq_options INTERFACE /W4 /permissive- /utf-8)
-  target_compile_definitions(seq_options INTERFACE _CRT_SECURE_NO_WARNINGS NOMINMAX)
-else()
-  target_compile_options(seq_options INTERFACE -Wall -Wextra -Wpedantic)
 endif()
 
 # Compile settings for the project's own C. This is deliberately a separate
@@ -170,46 +153,17 @@ if(SEQ_SANITIZE OR SEQ_UBSAN_ONLY)
     else()
       set(seq_sanitizers undefined)
     endif()
-    foreach(target seq_options seq_c_options)
-      target_compile_options(${target} INTERFACE
-        -fsanitize=${seq_sanitizers} -fno-omit-frame-pointer
-        -fno-sanitize-recover=undefined)
-      target_link_options(${target} INTERFACE -fsanitize=${seq_sanitizers})
-    endforeach()
+    target_compile_options(seq_c_options INTERFACE
+      -fsanitize=${seq_sanitizers} -fno-omit-frame-pointer
+      -fno-sanitize-recover=undefined)
+    target_link_options(seq_c_options INTERFACE -fsanitize=${seq_sanitizers})
   endif()
-endif()
-
-set(seq_core_sources
-  src/backends/c/c_backend.cpp
-  src/cache/cache.cpp
-  src/cli/build.cpp
-  src/cli/commands.cpp
-  src/execution/execution.cpp
-  src/lexer/lexer.cpp
-  src/model/fake_adapter.cpp
-  src/model/llama_server_adapter.cpp
-  src/model/model.cpp
-  src/model/pull.cpp
-  src/parser/parser.cpp
-  src/planner/planner.cpp
-  src/project/project.cpp
-  src/support/config.cpp
-  src/support/diagnostics.cpp
-  src/support/json.cpp
-  src/support/sha256.cpp
-  src/support/util.cpp
-  src/toolchain/toolchain.cpp
-  src/validation/validator.cpp)
-if(SEQ_TARGET_LINUX)
-  list(APPEND seq_core_sources src/support/process_linux.cpp)
-else()
-  list(APPEND seq_core_sources src/support/process_stub.cpp)
 endif()
 
 # The safe-C substrate. Everything ported from C++ is built on this, and it is
 # the only part of src/ allowed to call the C allocator. Built with the strict
 # C warning set rather than the looser C++ one.
-add_library(seq_core STATIC
+set(seq_core_c_sources
   src/core/arena.c
   src/core/io.c
   src/core/map.c
@@ -225,15 +179,32 @@ add_library(seq_core STATIC
   src/support/diagnostics.c
   src/support/json.c
   src/support/sha256.c
-  src/support/util.c)
+  src/support/util.c
+  src/project/project.c
+  src/cache/cache.c
+  src/toolchain/toolchain.c
+  src/model/model.c
+  src/model/fake_adapter.c
+  src/model/llama_server_adapter.c
+  src/model/pull.c
+  src/planner/planner.c
+  src/backends/c/c_backend.c
+  src/execution/execution.c
+  src/cli/build.c
+  src/cli/commands.c)
+if(SEQ_TARGET_LINUX)
+  list(APPEND seq_core_c_sources src/support/process_linux.c)
+else()
+  list(APPEND seq_core_c_sources src/support/process_stub.c)
+endif()
+
+add_library(seq_core STATIC ${seq_core_c_sources})
 target_link_libraries(seq_core PUBLIC seq_c_options PRIVATE seq_hardening)
 set_target_properties(seq_core PROPERTIES C_EXTENSIONS OFF)
 
-add_library(seqcore STATIC ${seq_core_sources})
-target_link_libraries(seqcore PUBLIC seq_options PRIVATE seq_hardening)
-
-add_executable(seqc src/cli/main.cpp)
-target_link_libraries(seqc PRIVATE seqcore seq_hardening)
+add_executable(seqc src/cli/main.c)
+target_link_libraries(seqc PRIVATE seq_core seq_hardening)
+set_target_properties(seqc PROPERTIES C_EXTENSIONS OFF)
 
 # The two project templates have a single source in docs/. They are copied
 # byte for byte; `seqc new` and every build read them from lib/seqc/templates.
@@ -249,7 +220,8 @@ if(SEQ_TARGET_LINUX)
     runtime/src/seq_chart.c
     runtime/src/seq_font.c
     runtime/src/seq_png.c
-    runtime/src/seq_runtime.c)
+    runtime/src/seq_runtime.c
+    runtime/src/seq_test.c)
   target_include_directories(seqrt PUBLIC runtime/include)
   set_target_properties(seqrt PROPERTIES
     C_STANDARD 17
@@ -259,6 +231,8 @@ if(SEQ_TARGET_LINUX)
   target_compile_options(seqrt PRIVATE -O2 -Wall -Wextra -Wpedantic)
   configure_file(runtime/include/seq_runtime.h
     "${SEQ_HOME_DIR}/include/seq_runtime.h" COPYONLY)
+  configure_file(runtime/include/seq_test.h
+    "${SEQ_HOME_DIR}/include/seq_test.h" COPYONLY)
   add_dependencies(seqc seqrt)
 endif()
 
@@ -268,7 +242,8 @@ install(FILES docs/gitignore.template docs/Makefile.template
   DESTINATION lib/seqc/templates)
 if(SEQ_TARGET_LINUX)
   install(TARGETS seqrt ARCHIVE DESTINATION lib/seqc/lib)
-  install(FILES runtime/include/seq_runtime.h DESTINATION lib/seqc/include)
+  install(FILES runtime/include/seq_runtime.h runtime/include/seq_test.h
+    DESTINATION lib/seqc/include)
 endif()
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md
   DESTINATION share/doc/seqc)

@@ -165,7 +165,7 @@ An empty file is reported as its three missing header declarations at line 1, co
 | 5 | The generated program or its tests were rejected, or did not compile within the repair limit. |
 | 6 | The generated program failed, hit a limit, or produced invalid outputs. |
 | 7 | A filesystem or security rule stopped the run: bad project layout, rejected input, output collision, busy project, or unavailable isolation. |
-| 8 | A prerequisite is missing: GCC, g++, the static C library, Google Test, the seqc runtime, or curl. |
+| 8 | A prerequisite is missing: GCC, its assembler and linker, the static C library, the seqc runtime, or curl. |
 | 130 | Cancelled with Ctrl-C. |
 
 The generated executable itself exits with 0 when every step succeeds and with 70 when a step fails.

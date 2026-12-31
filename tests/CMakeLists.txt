@@ -1,9 +1,15 @@
-# Deterministic test suites. None of them needs a model, a network, or an
-# installed Google Test: model responses come from the scripted fake adapter
-# and generated tests are built against the minigtest stand-in below.
+# Deterministic test suites. None of them needs a model or a network: model
+# responses come from the scripted fake adapter, and generated tests are built
+# against the project's own C harness in runtime/include/seq_test.h.
 #
 #   cli.*          smoke tests of the command line
-#   unit           lexer, parser, validator, planner, backend policy, project
+#   core.*         the safe-C substrate and the toolchain contract
+#   support.*      sha256, util, diagnostics, json, config
+#   frontend.*     lexer, parser, validator
+#   project.*      project paths, inputs, cache, toolchain discovery
+#   model.*        seq.lock, artifact resolution, both adapters
+#   backend.*      plan validation, prompts, the hygiene and safety policy
+#   execution.*    step records, abnormal endings, publishing
 #   runtime.*      the C runtime library, tested directly in C
 #   security       denied-access tests of the sandbox (Linux)
 #   integration.*  the whole pipeline, driven through seqc (Linux)
@@ -85,6 +91,63 @@ add_test(NAME frontend.validator COMMAND seq_validator_test)
 set_tests_properties(frontend.validator PROPERTIES
   PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
 
+# Project, cache, and toolchain. Between M6 and M9 the shipping seqc still runs
+# the C++ path, so the integration suite does not reach any of this and these
+# tests are the only thing that proves it. They need a writable directory and
+# the installed runtime and templates, so they are ordered after the
+# project.prepare fixture below.
+add_executable(seq_project_test core/project_test.c)
+target_link_libraries(seq_project_test PRIVATE seq_core)
+target_compile_definitions(seq_project_test PRIVATE
+  SEQ_TEST_HOME_DIR="${SEQ_HOME_DIR}")
+if(SEQ_TARGET_LINUX)
+  add_dependencies(seq_project_test seqrt)
+endif()
+
+set(seq_project_work "${CMAKE_CURRENT_BINARY_DIR}/project-work")
+add_test(NAME project.prepare
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${seq_project_work}")
+add_test(NAME project.prepare_mkdir
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${seq_project_work}/model")
+add_test(NAME project.prepare_mkdir2
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${seq_project_work}/execution")
+add_test(NAME project.layer COMMAND seq_project_test "${seq_project_work}")
+set_tests_properties(project.prepare PROPERTIES FIXTURES_SETUP seq_project_dir)
+set_tests_properties(project.prepare_mkdir PROPERTIES
+  FIXTURES_SETUP seq_project_dir DEPENDS project.prepare)
+set_tests_properties(project.prepare_mkdir2 PROPERTIES
+  FIXTURES_SETUP seq_project_dir DEPENDS project.prepare)
+set_tests_properties(project.layer PROPERTIES
+  FIXTURES_REQUIRED seq_project_dir
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+# Execution: step records, abnormal endings, the run policy, and publishing.
+add_executable(seq_execution_test core/execution_test.c)
+target_link_libraries(seq_execution_test PRIVATE seq_core)
+add_test(NAME execution.layer
+  COMMAND seq_execution_test "${seq_project_work}/execution")
+set_tests_properties(execution.layer PROPERTIES
+  FIXTURES_REQUIRED seq_project_dir
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+# Model layer. Shares the project-work fixture directory; the test points
+# XDG_CACHE_HOME inside it so that it never reads or writes the developer's
+# real model cache.
+add_executable(seq_model_test core/model_test.c)
+target_link_libraries(seq_model_test PRIVATE seq_core)
+add_test(NAME model.layer COMMAND seq_model_test "${seq_project_work}/model")
+set_tests_properties(model.layer PROPERTIES
+  FIXTURES_REQUIRED seq_project_dir
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+# Planner and C backend. The plan-validation and hygiene-scan rejection lists
+# carry the weight here; both read model output.
+add_executable(seq_backend_test core/backend_test.c)
+target_link_libraries(seq_backend_test PRIVATE seq_core)
+add_test(NAME backend.layer COMMAND seq_backend_test)
+set_tests_properties(backend.layer PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
 # --- Fuzz targets -------------------------------------------------------------
 # Each target is an LLVMFuzzerTestOneInput function asserting properties that
 # hold for every input. It is built two ways.
@@ -103,8 +166,11 @@ set_tests_properties(frontend.validator PROPERTIES
 # Both read the same entry point, so a crash file from the second replays
 # through the first.
 
-set(seq_fuzz_targets utf8 path json)
+set(seq_fuzz_targets utf8 path json source config)
 
+# seq_core carries the whole compiler, so utf8 and path link more than they
+# need. A per-target source list would be exact and would need editing with
+# every new target, which is a worse trade for a test binary.
 foreach(fuzz_target ${seq_fuzz_targets})
   add_executable(seq_fuzzcheck_${fuzz_target}
     fuzz/fuzz_${fuzz_target}.c
@@ -120,6 +186,24 @@ if(SEQ_FUZZ)
     message(FATAL_ERROR
       "SEQ_FUZZ needs Clang for libFuzzer; got ${CMAKE_C_COMPILER_ID}. "
       "Use the fuzz preset, which selects it.")
+  endif()
+  # Clang accepts -fsanitize=fuzzer and then fails at link time if its runtime
+  # archives are absent, which is a package the compiler does not bring with
+  # it. Probing here turns "cannot find libclang_rt.asan-x86_64.a" after a full
+  # build into one line naming the package to install.
+  include(CheckCSourceCompiles)
+  set(CMAKE_REQUIRED_FLAGS "-fsanitize=fuzzer,address,undefined")
+  check_c_source_compiles(
+    "#include <stddef.h>\n#include <stdint.h>\nint LLVMFuzzerTestOneInput(const uint8_t *d, size_t n);\nint LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) { (void)d; (void)n; return 0; }\n"
+    SEQ_HAVE_FUZZER_RUNTIME)
+  unset(CMAKE_REQUIRED_FLAGS)
+  if(NOT SEQ_HAVE_FUZZER_RUNTIME)
+    message(FATAL_ERROR
+      "SEQ_FUZZ needs Clang's sanitizer runtime, which is not installed: "
+      "install the libclang-rt package matching this Clang "
+      "(libclang-rt-18-dev for Clang 18). The "
+      "property checks in the seq_fuzzcheck_* targets run without it in every "
+      "other preset.")
   endif()
   foreach(fuzz_target ${seq_fuzz_targets})
     add_executable(seq_fuzz_${fuzz_target} fuzz/fuzz_${fuzz_target}.c)
@@ -147,19 +231,15 @@ set_tests_properties(core.substrate PROPERTIES
   FIXTURES_REQUIRED seq_core_dir
   PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
 
-# --- Unit tests ---------------------------------------------------------------
-
-add_executable(seq_unit_tests
-  unit/test_main.cpp
-  unit/test_backend.cpp
-  unit/test_language.cpp
-  unit/test_pipeline.cpp
-  unit/test_support.cpp)
-target_link_libraries(seq_unit_tests PRIVATE seqcore)
-target_compile_definitions(seq_unit_tests PRIVATE
-  SEQ_TEST_HOME_DIR="${SEQ_HOME_DIR}"
-  SEQ_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-add_test(NAME unit COMMAND seq_unit_tests)
+# The former `unit` suite was five C++ files over the C++ compiler. M9 deleted
+# it: every case it carried now lives in one of the C suites above, which test
+# the same behaviour against the C implementation.
+#
+#   test_language.cpp   -> frontend.lexer, frontend.parser, frontend.validator
+#   test_support.cpp    -> support.layer, support.sha256
+#   test_backend.cpp    -> backend.layer
+#   test_pipeline.cpp   -> project.layer, model.layer, backend.layer,
+#                          execution.layer
 
 if(NOT SEQ_TARGET_LINUX)
   return()
@@ -206,35 +286,15 @@ target_link_options(seq_sandbox_probe PRIVATE -static)
 set_target_properties(seq_sandbox_probe PROPERTIES
   C_STANDARD 17 C_STANDARD_REQUIRED ON)
 
-add_executable(seq_sandbox_tests
-  unit/test_main.cpp
-  security/sandbox_test.cpp)
-target_include_directories(seq_sandbox_tests PRIVATE unit)
-target_link_libraries(seq_sandbox_tests PRIVATE seqcore)
+add_executable(seq_sandbox_tests security/sandbox_test.c)
+target_link_libraries(seq_sandbox_tests PRIVATE seq_core)
 target_compile_definitions(seq_sandbox_tests PRIVATE
   SEQ_PROBE_PATH="$<TARGET_FILE:seq_sandbox_probe>"
   SEQ_TEST_HOME_DIR="${SEQ_HOME_DIR}")
 add_dependencies(seq_sandbox_tests seq_sandbox_probe seqrt)
 add_test(NAME security COMMAND seq_sandbox_tests)
-
-# --- minigtest ----------------------------------------------------------------
-# A stand-in for Google Test with the same libraries and layout, selected by
-# the integration tests through toolchain.gtest_root. It is static and free of
-# sanitizers because seqc links it into generated test binaries.
-
-set(SEQ_MINIGTEST_ROOT "${CMAKE_CURRENT_BINARY_DIR}/minigtest")
-file(COPY fixtures/minigtest/include DESTINATION "${SEQ_MINIGTEST_ROOT}")
-add_library(minigtest STATIC fixtures/minigtest/src/minigtest.cc)
-add_library(minigtest_main STATIC fixtures/minigtest/src/minigtest_main.cc)
-foreach(target minigtest minigtest_main)
-  target_include_directories(${target} PRIVATE fixtures/minigtest/include)
-  set_target_properties(${target} PROPERTIES
-    CXX_STANDARD 17
-    ARCHIVE_OUTPUT_DIRECTORY "${SEQ_MINIGTEST_ROOT}/lib")
-endforeach()
-set_target_properties(minigtest PROPERTIES OUTPUT_NAME gtest)
-set_target_properties(minigtest_main PROPERTIES OUTPUT_NAME gtest_main)
-add_dependencies(seqc minigtest minigtest_main)
+set_tests_properties(security PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
 
 # --- Integration --------------------------------------------------------------
 
@@ -256,7 +316,7 @@ set(seq_integration_tests
   housekeeping
   model_pull
   llama_server
-  system_gtest)
+  memory_safety)
 
 foreach(name ${seq_integration_tests})
   add_test(NAME integration.${name}
@@ -266,5 +326,5 @@ foreach(name ${seq_integration_tests})
   set_tests_properties(integration.${name} PROPERTIES
     TIMEOUT 1200
     SKIP_RETURN_CODE 77
-    ENVIRONMENT "SEQC=$<TARGET_FILE:seqc>;SEQ_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures;SEQ_INTEGRATION=${CMAKE_CURRENT_SOURCE_DIR}/integration;SEQ_MINIGTEST_ROOT=${SEQ_MINIGTEST_ROOT};SEQ_SOURCE_DIR=${PROJECT_SOURCE_DIR};SEQ_WORK=${CMAKE_CURRENT_BINARY_DIR}/integration-work/${name};PYTHON=${Python3_EXECUTABLE}")
+    ENVIRONMENT "SEQC=$<TARGET_FILE:seqc>;SEQ_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures;SEQ_INTEGRATION=${CMAKE_CURRENT_SOURCE_DIR}/integration;SEQ_SOURCE_DIR=${PROJECT_SOURCE_DIR};SEQ_WORK=${CMAKE_CURRENT_BINARY_DIR}/integration-work/${name};PYTHON=${Python3_EXECUTABLE}")
 endforeach()

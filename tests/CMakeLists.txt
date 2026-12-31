@@ -79,6 +79,12 @@ add_test(NAME frontend.parser COMMAND seq_parser_test)
 set_tests_properties(frontend.parser PROPERTIES
   PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
 
+add_executable(seq_validator_test core/validator_test.c)
+target_link_libraries(seq_validator_test PRIVATE seq_core)
+add_test(NAME frontend.validator COMMAND seq_validator_test)
+set_tests_properties(frontend.validator PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
 # --- Fuzz targets -------------------------------------------------------------
 # Each target is an LLVMFuzzerTestOneInput function asserting properties that
 # hold for every input. It is built two ways.

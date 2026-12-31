@@ -52,6 +52,39 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
   target_compile_options(seq_core_test PRIVATE -Wno-clobbered)
 endif()
 
+add_executable(seq_sha256_test core/sha256_test.c)
+target_link_libraries(seq_sha256_test PRIVATE seq_core)
+# Writes its one fixture file into the binary directory, which always exists,
+# so this needs no setup fixture and cannot be ordered before one.
+add_test(NAME support.sha256
+  COMMAND seq_sha256_test "${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(support.sha256 PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+add_executable(seq_support_test core/support_test.c)
+target_link_libraries(seq_support_test PRIVATE seq_core)
+add_test(NAME support.layer COMMAND seq_support_test)
+set_tests_properties(support.layer PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+add_executable(seq_lexer_test core/lexer_test.c)
+target_link_libraries(seq_lexer_test PRIVATE seq_core)
+add_test(NAME frontend.lexer COMMAND seq_lexer_test)
+set_tests_properties(frontend.lexer PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+add_executable(seq_parser_test core/parser_test.c)
+target_link_libraries(seq_parser_test PRIVATE seq_core)
+add_test(NAME frontend.parser COMMAND seq_parser_test)
+set_tests_properties(frontend.parser PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
+add_executable(seq_validator_test core/validator_test.c)
+target_link_libraries(seq_validator_test PRIVATE seq_core)
+add_test(NAME frontend.validator COMMAND seq_validator_test)
+set_tests_properties(frontend.validator PROPERTIES
+  PASS_REGULAR_EXPRESSION "all [0-9]+ checks passed")
+
 # --- Fuzz targets -------------------------------------------------------------
 # Each target is an LLVMFuzzerTestOneInput function asserting properties that
 # hold for every input. It is built two ways.
@@ -70,7 +103,7 @@ endif()
 # Both read the same entry point, so a crash file from the second replays
 # through the first.
 
-set(seq_fuzz_targets utf8 path)
+set(seq_fuzz_targets utf8 path json)
 
 foreach(fuzz_target ${seq_fuzz_targets})
   add_executable(seq_fuzzcheck_${fuzz_target}

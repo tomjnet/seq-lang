@@ -217,7 +217,15 @@ add_library(seq_core STATIC
   src/core/path.c
   src/core/result.c
   src/core/str.c
-  src/core/vec.c)
+  src/core/vec.c
+  src/lexer/lexer.c
+  src/parser/parser.c
+  src/validation/validator.c
+  src/support/config.c
+  src/support/diagnostics.c
+  src/support/json.c
+  src/support/sha256.c
+  src/support/util.c)
 target_link_libraries(seq_core PUBLIC seq_c_options PRIVATE seq_hardening)
 set_target_properties(seq_core PROPERTIES C_EXTENSIONS OFF)
 
